@@ -214,7 +214,7 @@ export default function SessionMap({ balls, go, untracked = [], name }: { balls:
         <details className="smap-list">
           <summary>Ball by ball</summary>
           <div className="table-scroll">
-            <table className="cmp">
+            <table className="smap-tbl">
               <thead><tr><th>#</th><th>Delivery</th><th>Speed</th><th>Length</th><th>Line</th><th>At the stumps</th></tr></thead>
               <tbody>
                 {shown.map((b, i) => (
