@@ -248,6 +248,10 @@ const FAQS: { q: string; a: ReactNode }[] = [
     a: <p>Any modern phone. Slow motion (120 or 240 fps) gives the most precise timings, but normal video works too. Clips with fewer than about 20 distinct frames per second can't be analysed reliably.</p>,
   },
   {
+    q: "How do I get a pitch map of a spell?",
+    a: <p>Put the phone on a stand behind the bowler's stumps with both sets of stumps in the picture, and film each ball (or the whole over in one video). Add the clips to a player, open the first and choose <b>Track the ball</b>: Seamly finds the creases, or asks for a few taps on the stumps. Each ball after that reuses the same pitch, and the player's page gathers them: where each pitched, the speeds, every ball at the stumps, the release points, and a spreadsheet or one image to share. Every figure carries its own ±.</p>,
+  },
+  {
     q: "Who is it for?",
     a: <p>Amateur and junior seam and pace bowlers, and the coaches and parents who help them. Spinners can use it, but the reference ranges come from pace-bowling research, so treat them with care.</p>,
   },
