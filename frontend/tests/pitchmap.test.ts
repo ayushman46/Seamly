@@ -89,3 +89,20 @@ describe("where the hand lets go", () => {
     expect(releaseWords(s)).toMatch(/over middle stump .*a release that moves about\.$/);
   });
 });
+
+import { mapCsv, localDay } from "../src/lib/pitchmap";
+describe("the spell as a spreadsheet", () => {
+  it("has one row a ball with the figures a coach would chart, and quotes names that need it", () => {
+    const csv = mapCsv([
+      { id: "a", created: 1_796_800_000, name: 'Nets, "ball 1"', kmh: 120.44, kmhSigma: 3.21, length: 6.5, line: -0.3, hitting: "missing", swing: 0.12, deviation: -0.4, height: 0.8, atX: -0.35, release: [-0.43, 1.91] },
+      { id: "b", created: 1_796_800_060, kmh: 126, kmhSigma: 4, length: null, line: null, hitting: null, swing: 0, deviation: null, unchecked: true },
+    ], "right");
+    const lines = csv.trim().split("\r\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[0].split(",")).toHaveLength(17);
+    const day = localDay(1_796_800_000);
+    expect(day).toMatch(/^2026-12-(09|10)$/);
+    expect(lines[1]).toBe(`1,"Nets, ""ball 1""",${day},120.4,3.2,6.50,Good length,-0.30,Outside off,missing,0.80,-0.35,1.91,-0.43,0.12,-0.4,yes`);
+    expect(lines[2]).toBe(`2,,${localDay(1_796_800_060)},126.0,4.0,,,,,,,,,,0.00,,no`);
+  });
+});

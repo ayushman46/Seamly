@@ -4,7 +4,7 @@
  *
  * Line is metres from middle stump at the bounce, negative towards a right-hander's off side (lib/camcal.ts).
  */
-import { LENGTHS, STUMPS_W, type LengthName } from "./flight";
+import { LENGTHS, STUMPS_W, lengthName, type LengthName } from "./flight";
 
 export interface MapBall {
   id: string; created: number; name?: string;
@@ -108,4 +108,22 @@ export function releaseWords(s: ReleaseSummary): string {
   const spread = Math.max(s.sdX, s.sdHeight);
   const how = spread < 0.06 ? "a very repeatable release" : spread < 0.12 ? "a fairly repeatable release" : "a release that moves about";
   return `${where}; ball to ball it moves ${Math.round(s.sdX * 100)} cm across and ${Math.round(s.sdHeight * 100)} cm up and down: ${how}.`;
+}
+
+/**
+ * The spell as a spreadsheet (CSV): one row a ball, in the order bowled. Distances in metres, speeds in km/h; line and
+ * the release are metres from middle stump, negative towards a right-hander's off side (left, from behind the bowler).
+ */
+/** The day a ball was bowled as the bowler's own calendar has it: YYYY-MM-DD. */
+export const localDay = (created: number): string => { const d = new Date(created * 1000), p = (v: number) => String(v).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+export function mapCsv(balls: MapBall[], batter: "right" | "left" = "right"): string {
+  const q = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const n = (v: number | null | undefined, d = 2) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(d) : "");
+  const head = ["ball", "delivery", "date", "speed_kmh", "speed_plus_minus", "length_m", "length", "line_m", `line_to_${batter}_hander`, "at_stumps", "height_at_stumps_m", "across_at_stumps_m", "release_height_m", "release_across_m", "swing_m", "off_the_pitch_deg", "checked"];
+  const rows = balls.map((b, i) => [
+    String(i + 1), q(b.name ?? ""), localDay(b.created), n(b.kmh, 1), n(b.kmhSigma, 1),
+    n(b.length), b.length !== null ? lengthName(b.length) : "", n(b.line), b.line !== null ? LINE_LABEL[lineKey(b.line, batter)] : "",
+    b.hitting ?? "", n(b.height), n(b.atX), n(b.release?.[1]), n(b.release?.[0]), n(b.swing), n(b.deviation, 1), b.unchecked ? "no" : "yes",
+  ].join(","));
+  return [head.join(","), ...rows].join("\r\n") + "\r\n";
 }

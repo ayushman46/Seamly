@@ -3,7 +3,7 @@ import { LENGTHS, lengthName } from "../lib/flight";
 import { STUMP_X } from "../lib/camcal";
 import { STUMP_H, STUMPS_W, BALL_R } from "../lib/flight";
 import { DATE_LOCALE } from "../lib/format";
-import { summarise, days, mapWords, lineKey, LINE_LABEL, releaseSummary, releaseWords, type MapBall, type MapSummary } from "../lib/pitchmap";
+import { summarise, days, mapWords, lineKey, LINE_LABEL, releaseSummary, releaseWords, mapCsv, type MapBall, type MapSummary } from "../lib/pitchmap";
 import { renderMapCard } from "../lib/mapCard";
 import { IAlert, IDownload, IUpload, IX } from "./Icons";
 
@@ -238,7 +238,7 @@ export default function SessionMap({ balls, go, untracked = [], name }: { balls:
           <summary>Ball by ball</summary>
           <div className="table-scroll">
             <table className="smap-tbl">
-              <thead><tr><th>#</th><th>Delivery</th><th>Speed</th><th>Length</th><th>Line</th><th>At the stumps</th></tr></thead>
+              <thead><tr><th>#</th><th>Delivery</th><th>Speed</th><th>Length</th><th>Line</th><th>At the stumps</th><th>Let go</th></tr></thead>
               <tbody>
                 {shown.map((b, i) => (
                   <tr key={b.id} className={hover === b.id ? "on" : ""} onMouseEnter={() => setHover(b.id)} onMouseLeave={() => setHover(null)}>
@@ -247,12 +247,20 @@ export default function SessionMap({ balls, go, untracked = [], name }: { balls:
                     <td>{Math.round(b.kmh)} <span className="faint">± {Math.max(1, Math.round(b.kmhSigma))} km/h</span></td>
                     <td>{b.length !== null ? <>{lengthName(b.length)} <span className="faint">{b.length.toFixed(1)} m</span></> : <span className="faint">not seen</span>}</td>
                     <td>{b.line !== null ? LINE_LABEL[lineKey(b.line, batter)] : <span className="faint">not seen</span>}</td>
-                    <td>{b.hitting === "hitting" ? "Hitting" : b.hitting === "missing" ? "Missing" : b.hitting === "close" ? "Too close to call" : <span className="faint">not reached</span>}</td>
+                    <td>{b.hitting === "hitting" ? "Hitting" : b.hitting === "missing" ? "Missing" : b.hitting === "close" ? "Too close to call" : <span className="faint">not reached</span>}{typeof b.height === "number" ? <span className="faint"> {Math.round(b.height * 100)} cm up</span> : null}</td>
+                    <td>{b.release ? <>{b.release[1].toFixed(2)} m <span className="faint">{Math.abs(b.release[0]) < 0.05 ? "over middle" : `${Math.round(Math.abs(b.release[0]) * 100)} cm ${b.release[0] < 0 ? "left" : "right"}`}</span></> : <span className="faint">not known</span>}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          <button type="button" className="btn sm ghost" style={{ marginTop: 8 }} onClick={() => {
+            const url = URL.createObjectURL(new Blob([mapCsv(shown, batter)], { type: "text/csv;charset=utf-8" }));
+            const a = document.createElement("a");
+            a.href = url; a.download = `${(name ?? "seamly").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "seamly"}-balls.csv`;
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }}><IDownload size={13} /> Save as a spreadsheet (CSV)</button>
         </details>
       )}
       <Untracked list={untracked} go={go} />
