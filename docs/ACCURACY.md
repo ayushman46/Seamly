@@ -1137,6 +1137,35 @@ The judges saw stick figures from the side and from above next to the video fram
 drew which (`frontend/_local/loop/lift/sidesheets.py`); what they reward is a believable body that agrees with the
 video, not millimetres. The millimetres are from rendered clips only: there is no 3D truth for real footage here.
 
+## 9s. Tracking a spell (2026-12-10)
+
+Nothing in how a ball is measured changed; what changed is how much has to be marked for the second ball onwards.
+
+- **The same pitch for the next ball.** A delivery whose pitch is marked is offered to any other clip of the same
+  session with the same picture shape ("Use the same pitch"); deliveries cut from one video take it without asking.
+  The marks are copied as they are and drawn over the new clip, so a phone that has moved shows at once: the blue lines
+  no longer sit on the creases. Nothing checks this automatically.
+- **No creases (net matting, a worn pitch).** The ball tracker now falls back to four taps, the foot and the top of the
+  middle stump at each end, the camera that "On the pitch" already used. On the rendered test ball, with the four
+  points placed to the pixel:
+
+| | Camera from the creases | Camera from the two stumps alone |
+|---|---|---|
+| Speed out of the hand | 130.9 ± 3.9 km/h | 135.5 ± 4.4 km/h |
+| Pitched | 6.85 m ± 13 cm, 21 cm to the off side | 6.60 m ± 21 cm, 19 cm to the off side |
+| At the stumps | 63 cm up, hitting | 60 cm up, hitting |
+| Camera | 2.6 m up, 8 m behind, 8° down | the same to the figures shown |
+
+  One clip, and a finger is less exact than a pixel: expect a few km/h and a few tens of centimetres of length more
+  doubt than with creases. The tracker says so on the screen and each figure keeps its own ±.
+- **At the stumps and at release.** The player page draws every tracked ball where it passed the batter's stumps and
+  where it left the hand, both from the bowler's end with a right-hander's off side on the left, the same way round as
+  the pitch map. The single-delivery stumps picture was drawn mirrored against its own caption until this date.
+  "How repeatable the release is" is the plain spread of the measured release points (under 6 cm: very repeatable;
+  under 12: fairly); measuring error widens it, so the bowler is at least as repeatable as it says.
+- **The live site, end to end.** One club clip analysed hands off on seamly-cricket.vercel.app in headless Chrome
+  (models from the CDN, nothing cached): the view, the arm and all five key frames matched the offline run exactly.
+
 ## 10. Still to do
 
 - Telling an umpire's signal or a fielder from a bowler when the clip has no clear delivery near the camera (§9j), and the
