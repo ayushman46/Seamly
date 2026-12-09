@@ -12,6 +12,7 @@ import { LENGTHS, lengthName, STUMPS_Z, STUMP_H, STUMPS_W, BALL_R } from "../lib
 import { cm, heightWord, lineWord, plusMinus } from "../lib/words";
 import type { V3 } from "../lib/biomech";
 import { measureOnPitch } from "../lib/onpitch";
+import { sameCamera, marksFor, type CamSource } from "../lib/samecam";
 import { ICheck, IEye, INext, IPrev, IRefresh, ISun, ITarget, ITrash, IX } from "./Icons";
 
 /**
@@ -96,9 +97,25 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
   const [pitchMode, setPitchMode] = useState<"auto" | "taps" | "hand">("auto");
   const [looking, setLooking] = useState(false);
   const [taps, setTaps] = useState<Pt[]>([]);
-  const [foundBy, setFoundBy] = useState<"auto" | "taps" | null>(null);
+  const [foundBy, setFoundBy] = useState<"auto" | "taps" | "prev" | null>(null);
   const [tapsFailed, setTapsFailed] = useState(false);
   const goOn = useRef(false);
+  // another delivery of the same session whose pitch is already marked: the same camera, if the phone has not moved
+  const [prev, setPrev] = useState<CamSource | null>(null);
+  useEffect(() => {
+    if (!src || onPitch) return;
+    let live = true;
+    api.list().then((all) => { if (live) setPrev(sameCamera(all, { id, created: meta.created, w: src.w, h: src.h })); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [src, id, meta.created, onPitch]);
+  const usePrev = () => {
+    if (!prev || !src || V.current.shown !== frame) return;
+    const ms = marksFor(prev, src.w), c0 = solveCamera(ms, src.w, src.h);
+    if (!isCamera(c0)) { flash("That delivery's pitch marks do not make a camera for this clip.", true); return; }
+    const ne = cameraEnd(c0);
+    setNearEnd(ne); setPm(ms.map((m) => fromWorld(m, ne))); setMarkFrame(frame); setTarget(TARGETS.length); setFoundBy("prev"); setTaps([]); setTapsFailed(false);
+    setPitchMode("taps"); setSc(null); setSightings([]); setTracked(null);
+  };
   const canView = result.view.view !== "side_on";
 
   // the video, frame by frame
@@ -572,6 +589,12 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
                           : <p className="trk-lead"><b>Tap the middle stump at each end</b>, where it meets the ground. Seamly finds the creases around your two taps and works the camera out from them.{" "}
                           {taps.length === 1 ? "Now the other end." : "Pick a frame where both ends are in view first (the slider)."}</p>}
                         {tapsFailed && <div className="notice warn" role="status">{onPitch ? "Those four taps do not make two stumps, one near and one far. Tap the foot and the top of the middle stump at each end again." : "The creases could not be picked out around those taps: they may be faint, worn or hidden in this frame. Try another frame, or mark the corners yourself."}</div>}
+                        {prev && !onPitch && (
+                          <div className="trk-prev">
+                            <span>Phone not moved since <b>{prev.name}</b>? Its pitch is already marked.</span>
+                            <button type="button" className="btn sm" onClick={usePrev}><ICheck size={13} /> Use the same pitch</button>
+                          </div>
+                        )}
                         <div className="trk-row">
                           <button type="button" className="btn sm" disabled={!taps.length} onClick={() => setTaps([])}>Clear</button>
                           <button type="button" className="btn sm ghost" onClick={() => { setPitchMode("hand"); setTaps([]); }}>Mark the corners by hand instead</button>
@@ -579,7 +602,7 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
                       </>
                     ) : pitchMode !== "hand" ? (
                       <>
-                        <p className="trk-lead"><ICheck size={14} /> <b>{onPitch ? `Camera worked out from the stumps${pm.length > 4 ? " and the creases" : ""}.` : `Pitch found ${foundBy === "auto" ? "on its own" : "around your two taps"}.`}</b> The blue lines are the pitch as the camera sees it: they should sit on the creases{onPitch ? " and stand on the stumps" : ""} at both ends.</p>
+                        <p className="trk-lead"><ICheck size={14} /> <b>{onPitch ? `Camera worked out from the stumps${pm.length > 4 ? " and the creases" : ""}.` : foundBy === "prev" ? `Pitch taken from ${prev?.name ?? "the last delivery"}.` : `Pitch found ${foundBy === "auto" ? "on its own" : "around your two taps"}.`}</b> The blue lines are the pitch as the camera sees it: they should sit on the creases{onPitch ? " and stand on the stumps" : ""} at both ends.{foundBy === "prev" ? " If they are off, the phone has moved since: tap the stumps again." : ""}</p>
                         <div className="trk-row">
                           <button type="button" className="btn sm" onClick={() => { setPm([]); setTarget(0); setFoundBy(null); setTaps([]); setPitchMode("taps"); }}>Not right: tap the stumps again</button>
                           <button type="button" className="btn sm ghost" onClick={() => setPitchMode("hand")}>Adjust the corners by hand</button>

@@ -1480,3 +1480,7 @@ body.pace-measuring { padding-bottom: 150px; }
 .smap-todo { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--c-line); font-size: 13px; }
 .smap-todo p { margin: 0; max-width: 640px; }
 .smap-todo ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 3px; }
+
+/* the pitch of the last delivery, offered for the next from the same camera */
+.trk-prev { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--c-accent-line); background: var(--c-accent-soft); border-radius: 12px; line-height: 1.45; }
+.trk-prev span { flex: 1 1 180px; }
