@@ -65,3 +65,27 @@ describe("the pitch map image's words", () => {
     expect(t.sub).toBe("1 ball tracked · to a right-hander");
   });
 });
+
+import { releaseSummary, releaseWords } from "../src/lib/pitchmap";
+describe("where the hand lets go", () => {
+  const rb = (id: string, release: [number, number] | null) => ({ id, created: 1, kmh: 120, kmhSigma: 3, length: 6, line: 0, hitting: null, swing: 0, deviation: 0, release });
+  it("is nothing without a release, and one place for one ball", () => {
+    expect(releaseSummary([rb("a", null)])).toBeNull();
+    const s = releaseSummary([rb("a", [-0.43, 1.91])])!;
+    expect(s.n).toBe(1);
+    expect(s.sdX).toBeNull();
+    expect(releaseWords(s)).toBe("Let go 1.91 m up, 43 cm to the left of middle stump (from behind the bowler).");
+  });
+  it("says how far it wanders from three balls on", () => {
+    const s = releaseSummary([rb("a", [-0.40, 2.00]), rb("b", [-0.44, 2.04]), rb("c", [-0.42, 1.96]), rb("d", null)])!;
+    expect(s.n).toBe(3);
+    expect(s.x).toBeCloseTo(-0.42, 6);
+    expect(s.sdX).toBeCloseTo(0.02, 6);
+    expect(s.sdHeight).toBeCloseTo(0.04, 6);
+    expect(releaseWords(s)).toBe("Let go 2.00 m up, 42 cm to the left of middle stump (from behind the bowler); ball to ball it moves 2 cm across and 4 cm up and down: a very repeatable release.");
+  });
+  it("calls a wandering release what it is", () => {
+    const s = releaseSummary([rb("a", [0.0, 1.8]), rb("b", [0.3, 2.1]), rb("c", [-0.3, 1.95])])!;
+    expect(releaseWords(s)).toMatch(/over middle stump .*a release that moves about\.$/);
+  });
+});

@@ -1035,22 +1035,26 @@ export const api = {
         : { id: m.id, created: m.created, kmh: m.track!.kmh, lo: m.track!.kmh - m.track!.kmhSigma, hi: m.track!.kmh + m.track!.kmhSigma });
     // every ball whose flight was tracked: where it pitched, on what line and how fast (lib/pitchmap.ts)
     // tracks kept before the ball's place at the stumps was: worked out once from the kept sightings, and kept
-    const old = mine.filter((m) => m.status === "done" && m.track && m.track.atX === undefined);
+    const old = mine.filter((m) => m.status === "done" && m.track && (m.track.atX === undefined || m.track.releaseP === undefined));
     if (old.length) {
       const T = await import("./lib/tracker");
       for (const m of old) {
-        let atX: number | null = null;
-        try { const r = await loadResult(m.id), fr = r ? T.fromRecord(m.track!, r) : null; atX = fr?.tracked.stumps ? Math.round(fr.tracked.stumps.x.value * 100) / 100 : null; } catch { /* stays unknown */ }
+        let atX: number | null = null, releaseP: number[] | null = null;
+        try {
+          const r = await loadResult(m.id), fr = r ? T.fromRecord(m.track!, r) : null;
+          atX = fr?.tracked.stumps ? Math.round(fr.tracked.stumps.x.value * 100) / 100 : null;
+          releaseP = fr ? fr.tracked.release.p.map((v) => Math.round(v * 1000) / 1000) : null;
+        } catch { /* stays unknown */ }
         const cur = metas.get(m.id);
         if (!cur?.track) continue;
-        const next = { ...cur, track: { ...cur.track, atX } } as Meta;
+        const next = { ...cur, track: { ...cur.track, atX: cur.track.atX !== undefined ? cur.track.atX : atX, releaseP: cur.track.releaseP !== undefined ? cur.track.releaseP : releaseP } } as Meta;
         metas.set(m.id, next); m.track = next.track;
         await db.put("meta", m.id, next);
       }
     }
     const balls = mine.filter((m) => m.status === "done" && m.track).sort((a, b) => a.created - b.created)
       .map((m) => ({ id: m.id, created: m.created, name: m.name, kmh: m.track!.kmh, kmhSigma: m.track!.kmhSigma, length: m.track!.length, line: m.track!.line,
-        height: m.track!.height, atX: m.track!.atX ?? null, hitting: m.track!.hitting, swing: m.track!.swing, deviation: m.track!.deviation, ...(m.track!.unchecked ? { unchecked: true } : {}) }));
+        height: m.track!.height, atX: m.track!.atX ?? null, release: m.track!.releaseP ? [m.track!.releaseP[0], m.track!.releaseP[1]] as [number, number] : null, hitting: m.track!.hitting, swing: m.track!.swing, deviation: m.track!.deviation, ...(m.track!.unchecked ? { unchecked: true } : {}) }));
     // deliveries the ball could be tracked on but has not been: not filmed from the side
     const untracked = mine.filter((m) => m.status === "done" && !m.track && m.summary?.view && m.summary.view !== "side_on")
       .sort((x, y) => y.created - x.created).map((m) => ({ id: m.id, name: m.name }));

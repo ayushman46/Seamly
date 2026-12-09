@@ -1486,7 +1486,11 @@ body.pace-measuring { padding-bottom: 150px; }
 .trk-prev span { flex: 1 1 180px; }
 
 /* every tracked ball at the batter's stumps, under the pitch map */
-.smap-pic svg.smap-bee { margin-top: 10px; }
+.smap-views { display: flex; flex-wrap: wrap; gap: 14px 18px; align-items: flex-start; margin-top: 16px; }
+.smap-views svg.smap-bee { width: 230px; max-width: 100%; height: auto; border: 1px solid var(--c-line); border-radius: 12px; background: #0d1512; display: block; }
+.smap-bee .rule { stroke: rgba(255, 255, 255, 0.1); stroke-width: 1; stroke-dasharray: 3 3; }
+.smap-bee .rel { fill: #f4f4f5; stroke: #0b0b0c; stroke-width: 0.8; cursor: pointer; }
+.smap-views .smap-rel { flex: 1 1 220px; margin: 0; align-self: center; }
 .smap-bee .ball { cursor: pointer; }
 
 /* the pitch map's balls as a list */

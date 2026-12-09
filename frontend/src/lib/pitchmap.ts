@@ -14,6 +14,8 @@ export interface MapBall {
   swing: number; deviation: number | null;
   /** At the batter's stumps: how high the ball is and how far across from the middle stump, metres. */
   height?: number | null; atX?: number | null;
+  /** Where the ball left the hand: metres across from the bowler's middle stump (the same way round as `line`) and metres up. */
+  release?: [number, number] | null;
   unchecked?: boolean;   // tracked with no help and not looked at since
 }
 
@@ -88,4 +90,22 @@ export function mapWords(s: MapSummary): string | null {
   const tight = g.length < 0.8 ? "tightly grouped" : g.length < 1.6 ? "fairly well grouped" : "spread out";
   return `${fav.n} of ${s.pitched} pitched on ${fav.name === "Yorker" ? "a yorker length" : fav.name === "Good length" ? "a good length" : fav.name === "Full" ? "a full length" : fav.name === "Short" ? "a short length" : "the back of a length"}; `
     + `the lengths are ${tight} (they vary by about ${g.length.toFixed(1)} m, the lines by ${Math.round(g.line * 100)} cm).`;
+}
+
+/** Where the hand lets go, ball after ball: the average place and how far it wanders (standard deviations, three balls or more). */
+export interface ReleaseSummary { n: number; x: number; height: number; sdX: number | null; sdHeight: number | null }
+export function releaseSummary(balls: MapBall[]): ReleaseSummary | null {
+  const r = balls.map((b) => b.release).filter((p): p is [number, number] => Array.isArray(p) && p.length === 2 && p.every((v) => Number.isFinite(v)));
+  if (!r.length) return null;
+  const xs = r.map((p) => p[0]), hs = r.map((p) => p[1]);
+  return { n: r.length, x: mean(xs), height: mean(hs), sdX: r.length >= 3 ? sd(xs) : null, sdHeight: r.length >= 3 ? sd(hs) : null };
+}
+/** The release in plain words: how high, how wide of the stumps (as seen from behind the bowler), and how repeatable. */
+export function releaseWords(s: ReleaseSummary): string {
+  const wide = Math.abs(s.x) < 0.05 ? "over middle stump" : `${Math.round(Math.abs(s.x) * 100)} cm to the ${s.x < 0 ? "left" : "right"} of middle stump`;
+  const where = `Let go ${s.height.toFixed(2)} m up, ${wide} (from behind the bowler)`;
+  if (s.sdX === null || s.sdHeight === null) return `${where}.`;
+  const spread = Math.max(s.sdX, s.sdHeight);
+  const how = spread < 0.06 ? "a very repeatable release" : spread < 0.12 ? "a fairly repeatable release" : "a release that moves about";
+  return `${where}; ball to ball it moves ${Math.round(s.sdX * 100)} cm across and ${Math.round(s.sdHeight * 100)} cm up and down: ${how}.`;
 }
