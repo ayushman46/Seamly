@@ -115,7 +115,7 @@ export async function renderMapCard(balls: MapBall[], s: MapSummary, o: { name?:
     ctx.fillStyle = C.red; ctx.beginPath(); ctx.arc(RX + 9, y - 8, 9, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = C.text; ctx.font = `600 25px ${FONT}`; y = wrap(ctx, t.stumps, RX + 30, y, RW - 30, 32, 2) + 14;
   }
-  if (t.words && y < MY + MH - 60) { ctx.fillStyle = C.muted; ctx.font = `500 23px ${FONT}`; wrap(ctx, t.words, RX, y + 8, RW, 31, Math.max(1, Math.floor((MY + MH - y) / 31))); }
+  if (t.words && y < H - 170) { ctx.fillStyle = C.muted; ctx.font = `500 23px ${FONT}`; wrap(ctx, t.words, RX, y + 8, RW, 31, Math.max(1, Math.floor((H - 120 - y) / 31))); }
 
   ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(PAD, H - 92); ctx.lineTo(W - PAD, H - 92); ctx.stroke();
   ctx.fillStyle = C.muted; ctx.font = `600 24px ${FONT}`; ctx.fillText(`Free ball tracking at ${location.host}`, PAD, H - 50);
