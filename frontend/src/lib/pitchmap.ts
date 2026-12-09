@@ -92,6 +92,32 @@ export function mapWords(s: MapSummary): string | null {
     + `the lengths are ${tight} (they vary by about ${g.length.toFixed(1)} m, the lines by ${Math.round(g.line * 100)} cm).`;
 }
 
+/**
+ * One day's balls against the day before it: pace, how many pitched on a good length, and how tightly the lengths
+ * were grouped. `dayKey` is a days() key, or null for the newest day. Null when either day has fewer than three balls
+ * (a difference between two or three balls says nothing).
+ */
+export function sinceLast(balls: MapBall[], dayKey: string | null = null): { day: string; before: string; n: number; nBefore: number; text: string } | null {
+  const ds = days(balls), i = dayKey === null ? 0 : ds.findIndex((d) => d.key === dayKey);
+  if (i < 0 || i + 1 >= ds.length) return null;
+  const of = (key: string) => balls.filter((b) => new Date(b.created * 1000).toDateString() === key);
+  const a = summarise(of(ds[i].key)), b = summarise(of(ds[i + 1].key));
+  if (!a || !b || a.balls < 3 || b.balls < 3) return null;
+  const parts: string[] = [];
+  const dk = a.kmh.mean - b.kmh.mean;
+  parts.push(Math.abs(dk) < 1 ? `the same pace (${Math.round(a.kmh.mean)} km/h)` : `${Math.abs(dk).toFixed(0)} km/h ${dk > 0 ? "quicker" : "slower"} on average (${Math.round(a.kmh.mean)}, was ${Math.round(b.kmh.mean)})`);
+  const good = (s: MapSummary) => s.bands.find((x) => x.name === "Good length")?.pct ?? 0;
+  if (a.pitched >= 3 && b.pitched >= 3) {
+    const ga = good(a), gb = good(b);
+    parts.push(ga === gb ? `${ga}% on a good length, as before` : `${ga}% on a good length (was ${gb}%)`);
+    if (a.group && b.group) {
+      const d = a.group.length - b.group.length;
+      parts.push(Math.abs(d) < 0.2 ? `lengths grouped about the same (${a.group.length.toFixed(1)} m)` : `lengths ${d < 0 ? "tighter" : "more spread"} (${a.group.length.toFixed(1)} m, was ${b.group.length.toFixed(1)} m)`);
+    }
+  }
+  return { day: ds[i].key, before: ds[i + 1].key, n: a.balls, nBefore: b.balls, text: parts.join("; ") + "." };
+}
+
 /** Where the hand lets go, ball after ball: the average place and how far it wanders (standard deviations, three balls or more). */
 export interface ReleaseSummary { n: number; x: number; height: number; sdX: number | null; sdHeight: number | null }
 export function releaseSummary(balls: MapBall[]): ReleaseSummary | null {

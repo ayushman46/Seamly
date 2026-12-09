@@ -3,7 +3,7 @@ import { LENGTHS, lengthName } from "../lib/flight";
 import { STUMP_X } from "../lib/camcal";
 import { STUMP_H, STUMPS_W, BALL_R } from "../lib/flight";
 import { DATE_LOCALE } from "../lib/format";
-import { summarise, days, mapWords, lineKey, LINE_LABEL, releaseSummary, releaseWords, mapCsv, type MapBall, type MapSummary } from "../lib/pitchmap";
+import { summarise, days, mapWords, lineKey, LINE_LABEL, releaseSummary, sinceLast, releaseWords, mapCsv, type MapBall, type MapSummary } from "../lib/pitchmap";
 import { renderMapCard } from "../lib/mapCard";
 import { IAlert, IDownload, IUpload, IX } from "./Icons";
 
@@ -120,6 +120,7 @@ export default function SessionMap({ balls, go, untracked = [], name }: { balls:
   const unchecked = shown.filter((b) => b.unchecked).length;
   const atStumps = shown.filter((b) => typeof b.atX === "number" && typeof b.height === "number");
   const rel = releaseSummary(shown);
+  const since = sinceLast(balls, day === "all" ? null : day);
   const hv = hover ? shown.find((b) => b.id === hover) : null;
   return (
     <section className="card card-pad smap-card" aria-labelledby="smap-title">
@@ -187,6 +188,7 @@ export default function SessionMap({ balls, go, untracked = [], name }: { balls:
             <p className="smap-note"><b>{s.hitting} of {s.called}</b> would have hit the stumps{s.close > 0 ? ` (${s.close} too close to call)` : ""}.</p>
           )}
           {words && <p className="smap-note">{words}</p>}
+          {since && <p className="smap-note"><b>{dateOf(since.day)} against {dateOf(since.before)}</b> ({since.n} balls, {since.nBefore} before): {since.text}</p>}
           {unchecked > 0 && <p className="faint smap-note">{unchecked} of these {unchecked === 1 ? "was" : "were"} tracked with no help and not checked since (dashed dots). Open one and choose "Track the ball" to check it.</p>}
           {s.pitched < 3 && <p className="faint smap-note">Track the ball on {3 - s.pitched} more {3 - s.pitched === 1 ? "delivery" : "deliveries"} to see how tightly they are grouped.</p>}
         </div>

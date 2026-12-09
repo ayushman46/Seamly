@@ -116,3 +116,22 @@ describe("the release on the pitch map image", () => {
     expect(releaseLines([rb("a", [-0.40, 2.00]), rb("b", [-0.44, 2.04]), rb("c", [-0.42, 1.96])])).toEqual(["Let go 2.00 m up,", "42 cm left of middle", "moving 2 cm across,", "4 cm up and down"]);
   });
 });
+
+import { sinceLast } from "../src/lib/pitchmap";
+describe("one day against the day before", () => {
+  const at = (d: number, h: number) => Math.floor(new Date(2026, 10, d, 10, h).getTime() / 1000);
+  const mb = (id: string, created: number, kmh: number, length: number) => ({ id, created, kmh, kmhSigma: 3, length, line: 0, hitting: null, swing: 0, deviation: 0 });
+  const old = [mb("a", at(3, 0), 118, 3), mb("b", at(3, 1), 120, 6.5), mb("c", at(3, 2), 122, 9.5)];
+  const now = [mb("d", at(5, 0), 124, 6.2), mb("e", at(5, 1), 125, 6.6), mb("f", at(5, 2), 126, 7.0)];
+  it("needs three balls on each day", () => {
+    expect(sinceLast(now)).toBeNull();
+    expect(sinceLast([...old.slice(0, 2), ...now])).toBeNull();
+  });
+  it("says what changed", () => {
+    const r = sinceLast([...old, ...now])!;
+    expect(r.n).toBe(3); expect(r.nBefore).toBe(3);
+    expect(r.text).toContain("5 km/h quicker on average (125, was 120)");
+    expect(r.text).toContain("lengths tighter");
+    expect(sinceLast([...old, ...now], r.before)).toBeNull();   // nothing before the first day
+  });
+});
