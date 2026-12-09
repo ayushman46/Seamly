@@ -41,3 +41,27 @@ describe("pitch map", () => {
     expect(d.length).toBe(2); expect(d[0].n).toBe(1); expect(d[1].n).toBe(2);
   });
 });
+
+import { mapCardText } from "../src/lib/mapCard";
+import { summarise as sum2 } from "../src/lib/pitchmap";
+describe("the pitch map image's words", () => {
+  const ball = (id: string, kmh: number, length: number, line: number, hitting: "hitting" | "missing" | null) =>
+    ({ id, created: 1_700_000_000, kmh, kmhSigma: 3, length, line, hitting, swing: 0, deviation: 0 });
+  it("names the bowler, counts the balls and the stumps, and leaves the name out when asked", () => {
+    const s = sum2([ball("a", 120, 6.5, 0, "hitting"), ball("b", 126, 7.2, -0.4, "missing")], "right")!;
+    const t = mapCardText(s, { name: "Asha", when: "10 Dec", batter: "right" });
+    expect(t.title).toBe("Asha's pitch map");
+    expect(t.sub).toBe("2 balls tracked · 10 Dec · to a right-hander");
+    expect(t.average).toBe(123);
+    expect(t.fastest).toBe(126);
+    expect(t.stumps).toBe("1 of 2 would have hit the stumps");
+    expect(mapCardText(s, { name: null, when: null, batter: "left" }).title).toBe("Pitch map");
+  });
+  it("gives no fastest for a single ball and no stumps line when none was called", () => {
+    const s = sum2([ball("a", 118, 6.5, 0, null)], "right")!;
+    const t = mapCardText(s, { batter: "right" });
+    expect(t.fastest).toBeNull();
+    expect(t.stumps).toBeNull();
+    expect(t.sub).toBe("1 ball tracked · to a right-hander");
+  });
+});

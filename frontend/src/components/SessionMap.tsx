@@ -1,8 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { LENGTHS } from "../lib/flight";
 import { STUMP_X } from "../lib/camcal";
 import { DATE_LOCALE } from "../lib/format";
-import { summarise, days, mapWords, lineKey, LINE_LABEL, type MapBall } from "../lib/pitchmap";
+import { summarise, days, mapWords, lineKey, LINE_LABEL, type MapBall, type MapSummary } from "../lib/pitchmap";
+import { renderMapCard } from "../lib/mapCard";
+import { IAlert, IDownload, IUpload, IX } from "./Icons";
 
 const BAND_CSS = ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#8b5cf6"];
 const FAR = 14;   // metres of pitch shown from the batter's stumps
@@ -22,7 +24,75 @@ function Untracked({ list, go }: { list: { id: string; name: string }[]; go: (to
   );
 }
 
-export default function SessionMap({ balls, go, untracked = [] }: { balls: MapBall[]; go: (to: string) => void; untracked?: { id: string; name: string }[] }) {
+/** "Share": the pitch map as one image, previewed, then shared (phones) or saved as a PNG. */
+function MapShare({ balls, s, batter, name, when }: { balls: MapBall[]; s: MapSummary; batter: "right" | "left"; name?: string; when: string | null }) {
+  const [busy, setBusy] = useState(false);
+  const [card, setCard] = useState<{ blob: Blob; url: string } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [hideName, setHideName] = useState(false);
+  const openRef = useRef<HTMLButtonElement>(null), closeRef = useRef<HTMLButtonElement>(null);
+  const make = async (hide = hideName) => {
+    setBusy(true); setErr(null);
+    try {
+      const blob = await renderMapCard(balls, s, { name: hide ? null : name, when, batter });
+      setCard((old) => { if (old) URL.revokeObjectURL(old.url); return { blob, url: URL.createObjectURL(blob) }; });
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  const close = () => { setCard((c) => { if (c) URL.revokeObjectURL(c.url); return null; }); openRef.current?.focus(); };
+  const open = !!card;
+  useEffect(() => {
+    if (!open) return;
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  const file = card ? new File([card.blob], "seamly-pitch-map.png", { type: "image/png" }) : null;
+  const canShare = !!file && typeof navigator !== "undefined" && !!navigator.canShare?.({ files: [file] });
+  const share = async () => {
+    if (!file) return;
+    try { await navigator.share({ files: [file], title: "Seamly pitch map" }); }
+    catch (e) { if ((e as Error).name !== "AbortError") setErr("Sharing didn't work here. Use Save image instead."); }
+  };
+  const save = () => {
+    if (!card) return;
+    const a = document.createElement("a");
+    a.href = card.url; a.download = "seamly-pitch-map.png";
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+  return (
+    <>
+      <button ref={openRef} type="button" className="btn sm" onClick={() => make()} disabled={busy} title="The pitch map as one image, to send on">
+        {busy ? <div className="spinner sm" /> : <IUpload size={14} />} Share
+      </button>
+      {err && !card && <span className="faint" role="alert" style={{ fontSize: 12 }}><IAlert size={13} /> {err}</span>}
+      {card && (
+        <div className="share-overlay" role="dialog" aria-modal="true" aria-label="Pitch map image" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
+          <div className="share-sheet card">
+            <div className="row" style={{ marginBottom: 10 }}>
+              <b className="grow">Pitch map image</b>
+              <button ref={closeRef} type="button" className="btn ghost sm icon" onClick={close} aria-label="Close"><IX size={16} /></button>
+            </div>
+            <img src={card.url} alt={`Pitch map of ${s.balls} tracked ${s.balls === 1 ? "ball" : "balls"}`} />
+            {name && (
+              <label className="pick" style={{ marginTop: 10, paddingLeft: 0 }}>
+                <input type="checkbox" checked={hideName} onChange={(e) => { if (busy) return; setHideName(e.target.checked); void make(e.target.checked); }} /> Hide the name
+              </label>
+            )}
+            {err && <div className="notice error" role="alert" style={{ marginTop: 10 }}><IAlert size={16} /> <div>{err}</div></div>}
+            <div className="row wrap" style={{ gap: 8, marginTop: 12, justifyContent: "flex-end" }}>
+              {canShare && <button type="button" className="btn primary" onClick={share}><IUpload size={15} /> Share</button>}
+              <button type="button" className={`btn ${canShare ? "" : "primary"}`} onClick={save}><IDownload size={15} /> Save image</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+export default function SessionMap({ balls, go, untracked = [], name }: { balls: MapBall[]; go: (to: string) => void; untracked?: { id: string; name: string }[]; name?: string }) {
   const [day, setDay] = useState<string>("all");
   const [batter, setBatter] = useState<"right" | "left">(() => {
     try { return localStorage.getItem("seamly-batter") === "left" ? "left" : "right"; } catch { return "right"; }
@@ -59,6 +129,7 @@ export default function SessionMap({ balls, go, untracked = [] }: { balls: MapBa
               {ds.map((d) => <option key={d.key} value={d.key}>{dateOf(d.key)} ({d.n})</option>)}
             </select>
           )}
+          {s.pitched > 0 && <MapShare balls={shown} s={s} batter={batter} name={name} when={day === "all" ? (ds.length === 1 ? dateOf(ds[0].key) : null) : dateOf(day)} />}
           <div className="seg" role="group" aria-label="Batter">
             <button type="button" className={batter === "right" ? "on" : ""} aria-pressed={batter === "right"} onClick={() => pick("right")}>Right-hander</button>
             <button type="button" className={batter === "left" ? "on" : ""} aria-pressed={batter === "left"} onClick={() => pick("left")}>Left-hander</button>
