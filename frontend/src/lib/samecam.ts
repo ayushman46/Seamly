@@ -32,6 +32,18 @@ export function sameCamera(list: AnalysisMeta[], me: { id: string; created: numb
   return best;
 }
 
+/**
+ * The next delivery to track after this one: the same bowler, the same session, filmed from an end, with no ball track
+ * yet. The one bowled next comes first; failing that, the earliest of the session. Null when all are done.
+ */
+export function nextUntracked(list: AnalysisMeta[], me: { id: string; created: number; player_id?: string | null }): { id: string; name: string } | null {
+  const rest = list.filter((m) => m.id !== me.id && m.status === "done" && !m.track && !!m.view && m.view !== "side_on"
+    && (m.player_id ?? null) === (me.player_id ?? null) && Math.abs((m.created ?? 0) - me.created) <= SAME_SESSION_S)
+    .sort((a, b) => a.created - b.created || (a.id < b.id ? -1 : 1));
+  const n = rest.find((m) => m.created > me.created || (m.created === me.created && m.id > me.id)) ?? rest[0];
+  return n ? { id: n.id, name: n.name } : null;
+}
+
 /** The marks in this clip's pixels. */
 export function marksFor(s: CamSource, w: number): Mark[] {
   const k = w / s.w;

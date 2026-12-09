@@ -128,7 +128,7 @@ export default function AnalysisPage({ id, go, initialTab }: { id: string; go: (
   if (meta.status === "failed") return <Failed meta={meta} go={go} onRetry={async (slowmo) => { await api.rerun(id, slowmo ? { slowmo_factor: slowmo } : {}); setResult(null); await load(); }} />;
   if (!result) return null;
   return <Dashboard id={id} meta={meta} result={result} setResult={setResult} setMeta={setMeta} go={go} reload={load}
-    initialTab={initialTab === "plan" ? ("plan" as const) : undefined} />;
+    initialTab={initialTab === "plan" ? ("plan" as const) : undefined} openTrack={initialTab === "track"} />;
 }
 
 export function AnalysisSkeleton() {
@@ -312,10 +312,12 @@ function scrollToEl(el: HTMLElement | null) {
   window.setTimeout(() => { if (Math.abs(el.getBoundingClientRect().top) > 60) el.scrollIntoView({ block: "start" }); }, 700);
 }
 
-function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTab }: {
+function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTab, openTrack }: {
   id: string; meta: AnalysisMeta; result: AnalysisResult; setResult: (r: AnalysisResult) => void;
   setMeta: (m: AnalysisMeta) => void; go: (to: string) => void; reload: () => Promise<AnalysisMeta | null>;
   initialTab?: Tab;
+  /** Arrived to track the ball (from the pitch map, or the last delivery's tracker): open the tracker straight away. */
+  openTrack?: boolean;
 }) {
   const f0 = result.frames.start;
   const f1 = result.frames.end;
@@ -325,6 +327,12 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
   const [face, setFace] = useState(false); // the delivery from the batter's end, over the page
   const faceBtn = useRef<HTMLButtonElement>(null);
   const [track, setTrack] = useState(false); // tracking the real ball, over the page
+  const openedTrack = useRef(false);
+  useEffect(() => {
+    if (!openTrack || openedTrack.current) return;
+    openedTrack.current = true;
+    if (result.events.br && api.hasVideo(id) && result.view.view !== "side_on") setTrack(true);
+  }, [openTrack, result, id]);
   const trackBtn = useRef<HTMLButtonElement>(null);
   const [pitch, setPitch] = useState<null | "marks" | "view">(null);   // measuring on the pitch: marking it, then the 3D view
   const pitchBtn = useRef<HTMLButtonElement>(null);
@@ -873,7 +881,7 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
       {track && result && meta && (
         <Suspense fallback={null}>
           <BallTracker id={id} result={result} meta={meta} name={meta.name ?? "delivery"} onMeta={setMeta} flash={flash}
-            onFace={() => { setTrack(false); setFace(true); }}
+            onFace={() => { setTrack(false); setFace(true); }} onNext={(n) => go(`/a/${n}/track`)}
             onClose={() => { setTrack(false); requestAnimationFrame(() => trackBtn.current?.focus({ preventScroll: true })); }} />
         </Suspense>
       )}

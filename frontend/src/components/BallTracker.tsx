@@ -12,7 +12,7 @@ import { LENGTHS, lengthName, STUMPS_Z, STUMP_H, STUMPS_W, BALL_R } from "../lib
 import { cm, heightWord, lineWord, plusMinus } from "../lib/words";
 import type { V3 } from "../lib/biomech";
 import { measureOnPitch } from "../lib/onpitch";
-import { sameCamera, marksFor, type CamSource } from "../lib/samecam";
+import { sameCamera, nextUntracked, marksFor, type CamSource } from "../lib/samecam";
 import { ICheck, IEye, INext, IPrev, IRefresh, ISun, ITarget, ITrash, IX } from "./Icons";
 
 /**
@@ -64,9 +64,11 @@ const WIRE: [V3, V3][] = (() => {
 
 const BAND_CSS = ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#8b5cf6"];
 
-export default function BallTracker({ id, result, meta, name, onClose, onMeta, onFace, flash, onPitch }: {
+export default function BallTracker({ id, result, meta, name, onClose, onMeta, onFace, flash, onPitch, onNext }: {
   id: string; result: AnalysisResult; meta: AnalysisMeta; name: string; onClose: () => void;
   onMeta: (m: AnalysisMeta) => void; onFace: () => void; flash: (text: string, bad?: boolean) => void;
+  /** Go on to track another delivery of the same session. */
+  onNext?: (id: string) => void;
   /** Only the pitch is wanted (for measuring the bowler on it): called with the marks once the camera fits. */
   onPitch?: (rec: { w: number; h: number; markFrame: number; marks: Mark[] }) => void;
 }) {
@@ -102,12 +104,13 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
   const goOn = useRef(false);
   // another delivery of the same session whose pitch is already marked: the same camera, if the phone has not moved
   const [prev, setPrev] = useState<CamSource | null>(null);
+  const [next, setNext] = useState<{ id: string; name: string } | null>(null);
   useEffect(() => {
     if (!src || onPitch) return;
     let live = true;
-    api.list().then((all) => { if (live) setPrev(sameCamera(all, { id, created: meta.created, w: src.w, h: src.h })); }).catch(() => undefined);
+    api.list().then((all) => { if (live) { setPrev(sameCamera(all, { id, created: meta.created, w: src.w, h: src.h })); setNext(nextUntracked(all, { id, created: meta.created, player_id: meta.player_id })); } }).catch(() => undefined);
     return () => { live = false; };
-  }, [src, id, meta.created, onPitch]);
+  }, [src, id, meta.created, meta.player_id, onPitch]);
   const usePrev = () => {
     if (!prev || !src || V.current.shown !== frame) return;
     const ms = marksFor(prev, src.w), c0 = solveCamera(ms, src.w, src.h);
@@ -665,6 +668,12 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
                     <button type="button" className="btn" disabled={!tr || !dirty} onClick={() => save()}><ICheck size={15} /> {dirty || !meta.track ? "Save" : "Saved"}</button>
                     <button type="button" className="btn primary" disabled={!tr} onClick={() => (dirty || !meta.track ? save(true) : onFace())}><IEye size={15} /> Face it</button>
                   </div>
+                  {onNext && next && meta.track && !dirty && (
+                    <div className="trk-prev">
+                      <span>Saved. <b>{next.name}</b> has no ball track yet.</span>
+                      <button type="button" className="btn sm" onClick={() => onNext(next.id)}><INext size={13} /> Track the next ball</button>
+                    </div>
+                  )}
                 </>
               )}
             </div>

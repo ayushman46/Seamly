@@ -26,7 +26,7 @@ function parseRoute(): Route {
   if (/^#\/squad\/?$/.test(window.location.hash)) return { page: "squad" };
   const two = window.location.hash.match(/^#\/two\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)$/);
   if (two) return { page: "two", a: two[1], b: two[2] };
-  const m = window.location.hash.match(/^#\/a\/([A-Za-z0-9_-]+?)(?:\/(plan))?$/);
+  const m = window.location.hash.match(/^#\/a\/([A-Za-z0-9_-]+?)(?:\/(plan|track))?$/);
   if (m) return { page: "analysis", id: m[1], tab: m[2] };
   // "#how" etc. are section links of the home page; anything else under "#/" is a link to nothing
   return /^#\/./.test(window.location.hash) ? { page: "missing" } : { page: "home" };

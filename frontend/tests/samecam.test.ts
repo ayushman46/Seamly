@@ -46,3 +46,21 @@ describe("the pitch of the last delivery, for the next from the same camera", ()
     expect(ms[0].kind).toBe("stump_base");
   });
 });
+
+import { nextUntracked } from "../src/lib/samecam";
+describe("the next delivery to track", () => {
+  const b = (id: string, created: number, extra: Partial<AnalysisMeta> = {}) => meta(id, created, { view: "behind" as AnalysisMeta["view"], player_id: "p1", ...extra });
+  const here = { id: "me", created: 10_000, player_id: "p1" };
+  it("is the one bowled next, of the same bowler and session, still untracked", () => {
+    const list = [b("early", 9_000), b("me", 10_000), b("done", 10_100, { track: track() }), b("next", 10_200), b("later", 10_300)];
+    expect(nextUntracked(list, here)?.id).toBe("next");
+  });
+  it("goes back to the earliest when nothing later is left, and is null when all are tracked", () => {
+    expect(nextUntracked([b("early", 9_000), b("e2", 9_500)], here)?.id).toBe("early");
+    expect(nextUntracked([b("done", 10_100, { track: track() })], here)).toBeNull();
+  });
+  it("leaves out side-on clips, other bowlers, other sessions and unfinished analyses", () => {
+    const list = [b("side", 10_100, { view: "side_on" as AnalysisMeta["view"] }), b("other", 10_100, { player_id: "p2" }), b("old", 10_000 - SAME_SESSION_S - 1), b("run", 10_100, { status: "running" })];
+    expect(nextUntracked(list, here)).toBeNull();
+  });
+});

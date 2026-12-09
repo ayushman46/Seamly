@@ -13,9 +13,9 @@ function Untracked({ list, go }: { list: { id: string; name: string }[]; go: (to
   if (!list.length) return null;
   return (
     <div className="smap-todo">
-      <p><b>{list.length}</b> {list.length === 1 ? "delivery" : "deliveries"} filmed from behind or in front {list.length === 1 ? "has" : "have"} no ball track yet. Open one and choose <b>Track the ball</b>: a few taps on the stumps, then Seamly follows the ball.</p>
+      <p><b>{list.length}</b> {list.length === 1 ? "delivery" : "deliveries"} filmed from behind or in front {list.length === 1 ? "has" : "have"} no ball track yet. Pick one to track its ball: a few taps on the stumps, then Seamly follows it. With the phone left where it was, the next ball reuses the same pitch.</p>
       <ul>
-        {list.slice(0, 6).map((u) => <li key={u.id}><button type="button" className="link-btn" onClick={() => go(`/a/${u.id}`)}>{u.name}</button></li>)}
+        {list.slice(0, 6).map((u) => <li key={u.id}><button type="button" className="link-btn" onClick={() => go(`/a/${u.id}/track`)}>{u.name}</button></li>)}
         {list.length > 6 && <li className="faint">and {list.length - 6} more</li>}
       </ul>
     </div>
