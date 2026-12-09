@@ -46,7 +46,7 @@ async function hasWebGPU(): Promise<boolean> {
 // serves files up to 20 MB (hence the parts) and refuses some of them for a repository this size ("package size
 // exceeded"), which is what the second source is for.
 // When a model file changes, point MODEL_COMMIT at a commit that contains the new file.
-const MODEL_COMMIT = "b0a4a3317406082026933694feb5cd4328deadbc";
+const MODEL_COMMIT = "81748ee07f3f4078a7d248cae047147c59876fa4";
 const MODEL_CDN = `https://cdn.jsdelivr.net/gh/ayushman46/Seamly@${MODEL_COMMIT}/frontend/public/models/`;
 const MODEL_RAW = `https://raw.githubusercontent.com/ayushman46/Seamly/${MODEL_COMMIT}/frontend/public/models/`;
 // (a site served from this machine reads its own copy first: a development build then never pulls 170 MB per run)
