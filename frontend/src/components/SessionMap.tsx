@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LENGTHS } from "../lib/flight";
+import { LENGTHS, lengthName } from "../lib/flight";
 import { STUMP_X } from "../lib/camcal";
 import { STUMP_H, STUMPS_W, BALL_R } from "../lib/flight";
 import { DATE_LOCALE } from "../lib/format";
@@ -210,6 +210,28 @@ export default function SessionMap({ balls, go, untracked = [], name }: { balls:
           {s.pitched < 3 && <p className="faint smap-note">Track the ball on {3 - s.pitched} more {3 - s.pitched === 1 ? "delivery" : "deliveries"} to see how tightly they are grouped.</p>}
         </div>
       </div>
+      {shown.length > 1 && (
+        <details className="smap-list">
+          <summary>Ball by ball</summary>
+          <div className="table-scroll">
+            <table className="cmp">
+              <thead><tr><th>#</th><th>Delivery</th><th>Speed</th><th>Length</th><th>Line</th><th>At the stumps</th></tr></thead>
+              <tbody>
+                {shown.map((b, i) => (
+                  <tr key={b.id} className={hover === b.id ? "on" : ""} onMouseEnter={() => setHover(b.id)} onMouseLeave={() => setHover(null)}>
+                    <td>{i + 1}</td>
+                    <td><button type="button" className="link-btn" onClick={() => go(`/a/${b.id}`)}>{b.name ?? "Delivery"}</button>{b.unchecked ? <span className="faint"> · not checked</span> : null}</td>
+                    <td>{Math.round(b.kmh)} <span className="faint">± {Math.max(1, Math.round(b.kmhSigma))} km/h</span></td>
+                    <td>{b.length !== null ? <>{lengthName(b.length)} <span className="faint">{b.length.toFixed(1)} m</span></> : <span className="faint">not seen</span>}</td>
+                    <td>{b.line !== null ? LINE_LABEL[lineKey(b.line, batter)] : <span className="faint">not seen</span>}</td>
+                    <td>{b.hitting === "hitting" ? "Hitting" : b.hitting === "missing" ? "Missing" : b.hitting === "close" ? "Too close to call" : <span className="faint">not reached</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
       <Untracked list={untracked} go={go} />
     </section>
   );
