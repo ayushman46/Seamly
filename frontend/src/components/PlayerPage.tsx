@@ -9,6 +9,7 @@ import Header from "./Header";
 import PlayerForm from "./PlayerForm";
 import Trend from "./Trend";
 import BowlingLog from "./BowlingLog";
+import SessionMap from "./SessionMap";
 import SendToCoach from "./SendToCoach";
 import { IAlert, IBack, ICalendar, IChevronRight, IColumns, ITrash, IUpload, IVideo } from "./Icons";
 import { SiteFooter } from "./Landing";
@@ -213,6 +214,8 @@ export default function PlayerPage({ pid, go }: { pid: string; go: (to: string) 
                 </section>
               );
             })()}
+
+            {data.balls && data.balls.length > 0 && <SessionMap balls={data.balls} go={go} />}
 
             {data.focus && (
               <div className="card card-pad focus-card">

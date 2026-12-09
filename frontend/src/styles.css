@@ -1454,3 +1454,25 @@ body.pace-measuring { padding-bottom: 150px; }
 .onp-strip > b { color: var(--c-text); font-weight: 600; }
 .onp-strip em { font-style: normal; color: var(--c-text-3); margin-right: 4px; }
 .onp-strip .btn { margin-left: auto; }
+
+/* The player's pitch map: every tracked ball on one pitch (components/SessionMap.tsx) */
+.smap-card { margin: 18px 0; }
+.smap-head { justify-content: space-between; gap: 10px; align-items: center; }
+.smap-tools { gap: 10px; align-items: center; }
+.smap-grid { display: grid; grid-template-columns: minmax(0, 250px) minmax(0, 1fr); gap: 18px 40px; margin-top: 12px; align-items: start; }
+.smap-pic svg { width: 100%; height: auto; border: 1px solid var(--c-line); border-radius: 12px; background: #0d1512; display: block; }
+.smap .band { fill: rgba(17, 24, 39, 0.62); font-size: 7px; font-weight: 600; }
+.smap .dot { fill: #fff; stroke: #111827; stroke-width: 1; cursor: pointer; transition: r 0.1s; outline: none; }
+.smap .dot.hitting { fill: #dc2626; stroke: #fff; }
+.smap .dot:focus-visible { stroke: #0ea5e9; stroke-width: 2; }
+.smap .group { fill: rgba(255, 255, 255, 0.12); stroke: rgba(17, 24, 39, 0.7); stroke-width: 0.9; stroke-dasharray: 3 2; pointer-events: none; }
+.smap-hover { font-size: 12px; margin: 8px 0 0; min-height: 2.6em; }
+.smap-h { font-size: 12px; font-weight: 600; color: var(--c-text-2); margin: 16px 0 6px; }
+.smap-h small { font-weight: 400; }
+.smap-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; max-width: 420px; }
+.smap-bars li { display: grid; grid-template-columns: 118px minmax(0, 1fr) 24px; gap: 10px; align-items: center; font-size: 12.5px; color: var(--c-text-2); }
+.smap-bars i { height: 8px; border-radius: 4px; background: var(--c-surface-3); overflow: hidden; display: block; }
+.smap-bars i b { display: block; height: 100%; background: var(--c-accent); border-radius: 4px; }
+.smap-bars em { font-style: normal; font-family: var(--mono); color: var(--c-text); text-align: right; }
+.smap-note { font-size: 13px; margin: 12px 0 0; max-width: 460px; }
+@media (max-width: 640px) { .smap-grid { grid-template-columns: minmax(0, 1fr); } .smap-pic { max-width: 260px; } }

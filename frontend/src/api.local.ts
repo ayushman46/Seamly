@@ -1028,10 +1028,14 @@ export const api = {
     const mine = [...metas.values()].filter((m) => m.player_id === pid);
     const pace = mine.filter((m) => m.status === "done" && m.pace).sort((a, b) => a.created - b.created)
       .map((m) => ({ id: m.id, created: m.created, kmh: m.pace!.kmh, lo: m.pace!.lo, hi: m.pace!.hi }));
+    // every ball whose flight was tracked: where it pitched, on what line and how fast (lib/pitchmap.ts)
+    const balls = mine.filter((m) => m.status === "done" && m.track).sort((a, b) => a.created - b.created)
+      .map((m) => ({ id: m.id, created: m.created, name: m.name, kmh: m.track!.kmh, kmhSigma: m.track!.kmhSigma, length: m.track!.length, line: m.track!.line,
+        hitting: m.track!.hitting, swing: m.track!.swing, deviation: m.track!.deviation }));
     const prog = playerProgress(p, mine.map((m) => ({ meta: m, summary: m.summary })));
     // a ball filmed by two cameras: each session knows its pair (for a link to both together)
     const sessions = prog.sessions.map((x: { id: string }) => ({ ...x, pair: metas.get(x.id)?.pair ?? null }));
-    return { player: playerOut(p), ...prog, sessions, pace } as unknown as PlayerProgress;
+    return { player: playerOut(p), ...prog, sessions, pace, balls } as unknown as PlayerProgress;
   },
   upload: async (file: File, opts: { bowling_arm: string; height_cm?: number; slowmo_factor: number; player_id?: string | null }, onProgress?: (f: number) => void) => {
     await loadAll();

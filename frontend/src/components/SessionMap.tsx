@@ -1,0 +1,98 @@
+import { useMemo, useState } from "react";
+import { LENGTHS } from "../lib/flight";
+import { STUMP_X } from "../lib/camcal";
+import { DATE_LOCALE } from "../lib/format";
+import { summarise, days, mapWords, lineKey, LINE_LABEL, type MapBall } from "../lib/pitchmap";
+
+const BAND_CSS = ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#8b5cf6"];
+const FAR = 14;   // metres of pitch shown from the batter's stumps
+
+/** Every tracked ball of a player on one pitch: the pitch map, the lengths and lines, the speeds and the stumps. */
+export default function SessionMap({ balls, go }: { balls: MapBall[]; go: (to: string) => void }) {
+  const [day, setDay] = useState<string>("all");
+  const [batter, setBatter] = useState<"right" | "left">(() => {
+    try { return localStorage.getItem("seamly-batter") === "left" ? "left" : "right"; } catch { return "right"; }
+  });
+  const [hover, setHover] = useState<string | null>(null);
+  const ds = useMemo(() => days(balls), [balls]);
+  const shown = useMemo(() => (day === "all" ? balls : balls.filter((b) => new Date(b.created * 1000).toDateString() === day)), [balls, day]);
+  const s = useMemo(() => summarise(shown, batter), [shown, batter]);
+  if (!s) return null;
+  const pick = (b: "right" | "left") => { setBatter(b); try { localStorage.setItem("seamly-batter", b); } catch { /* private window */ } };
+
+  const W = 190, H = 330, WX = 2.4, m = (H - 34) / FAR, cx = W / 2, top = 18;
+  const X = (x: number) => cx + Math.max(-1.5, Math.min(1.5, x)) * m * WX, Y = (len: number) => top + Math.max(-0.4, Math.min(FAR, len)) * m;
+  const dateOf = (key: string) => new Date(key).toLocaleDateString(DATE_LOCALE, { day: "numeric", month: "short" });
+  const words = mapWords(s);
+  const hv = hover ? shown.find((b) => b.id === hover) : null;
+  return (
+    <section className="card card-pad smap-card" aria-labelledby="smap-title">
+      <div className="row wrap smap-head">
+        <div role="heading" aria-level={2} id="smap-title" className="card-title">Pitch map</div>
+        <div className="row wrap smap-tools">
+          {ds.length > 1 && (
+            <select className="input sm" aria-label="Which day" value={day} onChange={(e) => setDay(e.target.value)}>
+              <option value="all">All {balls.length} balls</option>
+              {ds.map((d) => <option key={d.key} value={d.key}>{dateOf(d.key)} ({d.n})</option>)}
+            </select>
+          )}
+          <div className="seg" role="group" aria-label="Batter">
+            <button type="button" className={batter === "right" ? "on" : ""} aria-pressed={batter === "right"} onClick={() => pick("right")}>Right-hander</button>
+            <button type="button" className={batter === "left" ? "on" : ""} aria-pressed={batter === "left"} onClick={() => pick("left")}>Left-hander</button>
+          </div>
+        </div>
+      </div>
+      <div className="smap-grid">
+        <div className="smap-pic">
+          <svg viewBox={`0 0 ${W} ${H}`} className="trk-map smap" role="img" aria-label={`Pitch map of ${s.pitched} tracked ${s.pitched === 1 ? "ball" : "balls"}`}>
+            <rect x={X(-1.5)} y={top - 0.4 * m} width={3 * m * WX} height={(FAR + 0.4) * m} className="strip" />
+            {LENGTHS.map((b, i) => <rect key={b.name} x={X(-1.5)} y={Y(b.from)} width={3 * m * WX} height={(b.to - b.from) * m} fill={BAND_CSS[i]} opacity={0.2} />)}
+            {LENGTHS.map((b) => <text key={b.name} x={X(-1.5) + 3} y={Y(b.from) + 9} className="band">{b.name}</text>)}
+            <g className="crease"><line x1={X(-1.32)} y1={Y(0)} x2={X(1.32)} y2={Y(0)} /><line x1={X(-1.5)} y1={Y(1.22)} x2={X(1.5)} y2={Y(1.22)} /></g>
+            {[-STUMP_X, 0, STUMP_X].map((sx) => <circle key={sx} cx={X(sx)} cy={Y(0)} r={1.8} className="stump" />)}
+            {s.group && <ellipse cx={X(s.group.centre[0])} cy={Y(s.group.centre[1])} rx={Math.max(3, s.group.line * m * WX)} ry={Math.max(3, s.group.length * m)} className="group" />}
+            {shown.filter((b) => b.length !== null && b.line !== null).map((b) => (
+              <circle key={b.id} cx={X(b.line!)} cy={Y(b.length!)} r={hover === b.id ? 4.6 : 3.4}
+                className={`dot ${b.hitting === "hitting" ? "hitting" : ""}`} tabIndex={0} role="link"
+                aria-label={`${b.name ?? "Delivery"}: ${Math.round(b.kmh)} km/h, pitched ${b.length!.toFixed(1)} metres from the stumps`}
+                onMouseEnter={() => setHover(b.id)} onMouseLeave={() => setHover(null)} onFocus={() => setHover(b.id)} onBlur={() => setHover(null)}
+                onClick={() => go(`/a/${b.id}`)} onKeyDown={(e) => { if (e.key === "Enter") go(`/a/${b.id}`); }} />
+            ))}
+            <text x={4} y={9} className="cap">batter's stumps · width ×{WX}</text>
+            <text x={4} y={H - 4} className="cap">towards the bowler</text>
+          </svg>
+          <p className="faint smap-hover" aria-live="polite">
+            {hv ? `${hv.name ?? "Delivery"}: ${Math.round(hv.kmh)} km/h${hv.length !== null ? `, ${hv.length.toFixed(1)} m` : ""}${hv.line !== null ? `, ${LINE_LABEL[lineKey(hv.line, batter)].toLowerCase()}` : ""}`
+              : "Each dot is a tracked ball: pick one to open it. Filled dots were hitting the stumps."}
+          </p>
+        </div>
+        <div className="smap-side">
+          <dl className="speed-stats">
+            <div><dt>Balls tracked</dt><dd><span className="pace-big sm">{s.balls}</span></dd></div>
+            <div><dt>Average</dt><dd><span className="pace-big sm">{Math.round(s.kmh.mean)}<small> km/h</small></span></dd></div>
+            {s.balls > 1 && <div><dt>Fastest</dt><dd><span className="pace-big sm">{Math.round(s.kmh.best)}<small> km/h</small></span></dd></div>}
+          </dl>
+          {s.pitched > 0 && <>
+            <h3 className="smap-h">Length</h3>
+            <ul className="smap-bars">
+              {s.bands.map((b, i) => (
+                <li key={b.name}><span>{b.name}</span><i><b style={{ width: `${b.pct}%`, background: BAND_CSS[i] }} /></i><em>{b.n}</em></li>
+              ))}
+            </ul>
+            <h3 className="smap-h">Line <small className="faint">to a {batter}-hander</small></h3>
+            <ul className="smap-bars">
+              {s.lines.map((l) => (
+                <li key={l.key}><span>{LINE_LABEL[l.key]}</span><i><b style={{ width: `${l.pct}%` }} /></i><em>{l.n}</em></li>
+              ))}
+            </ul>
+          </>}
+          {s.called > 0 && (
+            <p className="smap-note"><b>{s.hitting} of {s.called}</b> would have hit the stumps{s.close > 0 ? ` (${s.close} too close to call)` : ""}.</p>
+          )}
+          {words && <p className="smap-note">{words}</p>}
+          {s.pitched < 3 && <p className="faint smap-note">Track the ball on {3 - s.pitched} more {3 - s.pitched === 1 ? "delivery" : "deliveries"} to see how tightly they are grouped.</p>}
+        </div>
+      </div>
+    </section>
+  );
+}

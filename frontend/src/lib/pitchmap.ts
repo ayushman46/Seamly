@@ -1,0 +1,88 @@
+/**
+ * A bowler's tracked deliveries taken together: where they pitched, on what line, how fast, and how tightly grouped.
+ * Each ball comes from a kept ball track (lib/tracker.ts TrackRecord); nothing here measures anything new.
+ *
+ * Line is metres from middle stump at the bounce, negative towards a right-hander's off side (lib/camcal.ts).
+ */
+import { LENGTHS, STUMPS_W, type LengthName } from "./flight";
+
+export interface MapBall {
+  id: string; created: number; name?: string;
+  kmh: number; kmhSigma: number;
+  length: number | null; line: number | null;
+  hitting: "hitting" | "missing" | "close" | null;
+  swing: number; deviation: number | null;
+}
+
+export type LineKey = "off" | "stumps" | "leg";
+export const LINE_LABEL: Record<LineKey, string> = { off: "Outside off", stumps: "On the stumps", leg: "Down leg" };
+/** A ball pitching within the wicket's width plus a ball each side is "on the stumps". */
+export const ON_STUMPS = STUMPS_W / 2 + 0.07;
+
+/** Which side of the wicket a ball pitched, for a right- or left-handed batter. */
+export function lineKey(line: number, batter: "right" | "left" = "right"): LineKey {
+  if (Math.abs(line) <= ON_STUMPS) return "stumps";
+  return (line < 0) === (batter === "right") ? "off" : "leg";
+}
+
+export interface MapSummary {
+  balls: number;                 // tracked balls
+  pitched: number;               // of which with a measured bounce
+  bands: { name: LengthName; n: number; pct: number }[];
+  lines: { key: LineKey; n: number; pct: number }[];
+  called: number; hitting: number; close: number;   // balls with a call at the stumps, and how many were hitting / too close to call
+  kmh: { mean: number; best: number; slowest: number };
+  /** How tightly the balls are grouped: the standard deviation of length and of line, metres (three balls or more). */
+  group: { length: number; line: number; centre: [number, number] } | null;
+  favourite: LengthName | null;
+}
+
+const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+const sd = (xs: number[]) => { const m = mean(xs); return Math.sqrt(xs.reduce((a, b) => a + (b - m) * (b - m), 0) / (xs.length - 1)); };
+
+export function summarise(balls: MapBall[], batter: "right" | "left" = "right"): MapSummary | null {
+  if (!balls.length) return null;
+  const pitched = balls.filter((b) => b.length !== null && b.line !== null) as (MapBall & { length: number; line: number })[];
+  const pct = (n: number) => (pitched.length ? Math.round((100 * n) / pitched.length) : 0);
+  const bands = LENGTHS.map((band, i) => {
+    const n = pitched.filter((b) => b.length >= (i === 0 ? -Infinity : band.from) && (i === LENGTHS.length - 1 || b.length < band.to)).length;
+    return { name: band.name, n, pct: pct(n) };
+  });
+  const lines = (["off", "stumps", "leg"] as LineKey[]).map((key) => {
+    const n = pitched.filter((b) => lineKey(b.line, batter) === key).length;
+    return { key, n, pct: pct(n) };
+  });
+  const called = balls.filter((b) => b.hitting !== null);
+  const speeds = balls.map((b) => b.kmh);
+  const top = bands.reduce((m, b) => (b.n > m.n ? b : m), bands[0]);
+  return {
+    balls: balls.length, pitched: pitched.length, bands, lines,
+    called: called.length, hitting: called.filter((b) => b.hitting === "hitting").length, close: called.filter((b) => b.hitting === "close").length,
+    kmh: { mean: mean(speeds), best: Math.max(...speeds), slowest: Math.min(...speeds) },
+    group: pitched.length >= 3
+      ? { length: sd(pitched.map((b) => b.length)), line: sd(pitched.map((b) => b.line)), centre: [mean(pitched.map((b) => b.line)), mean(pitched.map((b) => b.length))] }
+      : null,
+    favourite: top.n > 0 ? top.name : null,
+  };
+}
+
+/** The days the balls were bowled on, newest first, as local date strings with their counts. */
+export function days(balls: MapBall[]): { key: string; n: number; first: number }[] {
+  const by = new Map<string, { key: string; n: number; first: number }>();
+  for (const b of balls) {
+    const key = new Date(b.created * 1000).toDateString();
+    const d = by.get(key);
+    if (d) { d.n++; d.first = Math.min(d.first, b.created); } else by.set(key, { key, n: 1, first: b.created });
+  }
+  return [...by.values()].sort((a, b) => b.first - a.first);
+}
+
+/** One line of plain words on what the map shows, or null when there is too little to say. */
+export function mapWords(s: MapSummary): string | null {
+  if (s.pitched < 3 || !s.favourite) return null;
+  const fav = s.bands.find((b) => b.name === s.favourite)!;
+  const g = s.group!;
+  const tight = g.length < 0.8 ? "tightly grouped" : g.length < 1.6 ? "fairly well grouped" : "spread out";
+  return `${fav.n} of ${s.pitched} pitched on ${fav.name === "Yorker" ? "a yorker length" : fav.name === "Good length" ? "a good length" : fav.name === "Full" ? "a full length" : fav.name === "Short" ? "a short length" : "the back of a length"}; `
+    + `the lengths are ${tight} (they vary by about ${g.length.toFixed(1)} m, the lines by ${Math.round(g.line * 100)} cm).`;
+}
