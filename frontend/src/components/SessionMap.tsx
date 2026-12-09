@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import type React from "react";
 import { LENGTHS } from "../lib/flight";
 import { STUMP_X } from "../lib/camcal";
 import { DATE_LOCALE } from "../lib/format";
@@ -9,7 +8,21 @@ const BAND_CSS = ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#8b5cf6"];
 const FAR = 14;   // metres of pitch shown from the batter's stumps
 
 /** Every tracked ball of a player on one pitch: the pitch map, the lengths and lines, the speeds and the stumps. */
-export default function SessionMap({ balls, go, children }: { balls: MapBall[]; go: (to: string) => void; children?: React.ReactNode }) {
+/** Deliveries filmed from behind or in front whose ball has not been tracked yet: a way in to each. */
+function Untracked({ list, go }: { list: { id: string; name: string }[]; go: (to: string) => void }) {
+  if (!list.length) return null;
+  return (
+    <div className="smap-todo">
+      <p><b>{list.length}</b> {list.length === 1 ? "delivery" : "deliveries"} filmed from behind or in front {list.length === 1 ? "has" : "have"} no ball track yet. Open one and choose <b>Track the ball</b>: a few taps on the stumps, then Seamly follows the ball.</p>
+      <ul>
+        {list.slice(0, 6).map((u) => <li key={u.id}><button type="button" className="link-btn" onClick={() => go(`/a/${u.id}`)}>{u.name}</button></li>)}
+        {list.length > 6 && <li className="faint">and {list.length - 6} more</li>}
+      </ul>
+    </div>
+  );
+}
+
+export default function SessionMap({ balls, go, untracked = [] }: { balls: MapBall[]; go: (to: string) => void; untracked?: { id: string; name: string }[] }) {
   const [day, setDay] = useState<string>("all");
   const [batter, setBatter] = useState<"right" | "left">(() => {
     try { return localStorage.getItem("seamly-batter") === "left" ? "left" : "right"; } catch { return "right"; }
@@ -19,11 +32,11 @@ export default function SessionMap({ balls, go, children }: { balls: MapBall[]; 
   const shown = useMemo(() => (day === "all" ? balls : balls.filter((b) => new Date(b.created * 1000).toDateString() === day)), [balls, day]);
   const s = useMemo(() => summarise(shown, batter), [shown, batter]);
   if (!s) {
-    return children ? (
+    return untracked.length ? (
       <section className="card card-pad smap-card" aria-labelledby="smap-title">
         <div role="heading" aria-level={2} id="smap-title" className="card-title">Pitch map</div>
         <p className="faint" style={{ fontSize: 13, margin: "8px 0 0" }}>Where every ball pitched, how fast it was and whether it would have hit the stumps, once the ball is tracked.</p>
-        {children}
+        <Untracked list={untracked} go={go} />
       </section>
     ) : null;
   }
@@ -104,7 +117,7 @@ export default function SessionMap({ balls, go, children }: { balls: MapBall[]; 
           {s.pitched < 3 && <p className="faint smap-note">Track the ball on {3 - s.pitched} more {3 - s.pitched === 1 ? "delivery" : "deliveries"} to see how tightly they are grouped.</p>}
         </div>
       </div>
-      {children}
+      <Untracked list={untracked} go={go} />
     </section>
   );
 }

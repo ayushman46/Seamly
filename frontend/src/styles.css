@@ -1477,3 +1477,6 @@ body.pace-measuring { padding-bottom: 150px; }
 .smap-note { font-size: 13px; margin: 12px 0 0; max-width: 460px; }
 @media (max-width: 640px) { .smap-grid { grid-template-columns: minmax(0, 1fr); } .smap-pic { max-width: 260px; } }
 .smap .dot.unchecked { stroke-dasharray: 2 1.4; }
+.smap-todo { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--c-line); font-size: 13px; }
+.smap-todo p { margin: 0; max-width: 640px; }
+.smap-todo ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 3px; }

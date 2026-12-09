@@ -209,6 +209,7 @@ export interface PlayerProgress {
   focus: { key: string; headline: string; title: string; sessions: number; first_value: number | null; latest_value: number | null } | null;
   stats: { count: number; best_score: number | null; latest_score: number | null; first_score: number | null; first: number | null; last: number | null };
   pace?: { id: string; created: number; kmh: number; lo: number; hi: number }[];   // measured ball speeds, oldest first
+  untracked?: { id: string; name: string }[];   // analyses the ball could be tracked on (not side-on, video kept) but has not been, newest first
   balls?: import("./lib/pitchmap").MapBall[];   // every tracked ball (its pitch point, line, speed), oldest first
 }
 
