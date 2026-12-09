@@ -1027,8 +1027,11 @@ export const api = {
     await loadAll();
     const p = await requirePlayer(pid);
     const mine = [...metas.values()].filter((m) => m.player_id === pid);
-    const pace = mine.filter((m) => m.status === "done" && m.pace).sort((a, b) => a.created - b.created)
-      .map((m) => ({ id: m.id, created: m.created, kmh: m.pace!.kmh, lo: m.pace!.lo, hi: m.pace!.hi }));
+    // ball speeds, oldest first: timed over the pitch (lib/pace.ts), or from the tracked flight when the ball was
+    // tracked and not timed (with the ± the tracker shows)
+    const pace = mine.filter((m) => m.status === "done" && (m.pace || m.track)).sort((a, b) => a.created - b.created)
+      .map((m) => m.pace ? { id: m.id, created: m.created, kmh: m.pace.kmh, lo: m.pace.lo, hi: m.pace.hi }
+        : { id: m.id, created: m.created, kmh: m.track!.kmh, lo: m.track!.kmh - m.track!.kmhSigma, hi: m.track!.kmh + m.track!.kmhSigma });
     // every ball whose flight was tracked: where it pitched, on what line and how fast (lib/pitchmap.ts)
     const balls = mine.filter((m) => m.status === "done" && m.track).sort((a, b) => a.created - b.created)
       .map((m) => ({ id: m.id, created: m.created, name: m.name, kmh: m.track!.kmh, kmhSigma: m.track!.kmhSigma, length: m.track!.length, line: m.track!.line,
