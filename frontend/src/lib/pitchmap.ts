@@ -12,6 +12,7 @@ export interface MapBall {
   length: number | null; line: number | null;
   hitting: "hitting" | "missing" | "close" | null;
   swing: number; deviation: number | null;
+  unchecked?: boolean;   // tracked with no help and not looked at since
 }
 
 export type LineKey = "off" | "stumps" | "leg";

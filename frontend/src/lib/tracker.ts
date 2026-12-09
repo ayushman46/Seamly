@@ -376,6 +376,8 @@ export interface TrackRecord {
   length: number | null; line: number | null; swing: number; deviation: number | null;
   height: number | null; hitting: "hitting" | "missing" | "close" | null;
   rmsPx: number;
+  /** Found with no help and kept without anyone looking at it (lib/autoball.ts); cleared when it is saved from the tracker. */
+  unchecked?: boolean;
 }
 export function recordOf(cam: Camera, markFrame: number, marks: Mark[], upright: Upright | null, sightings: Sighting[], shifts: Map<number, Shift>, tr: Tracked, h: PoseHints): TrackRecord {
   const need = new Set<number>([markFrame, h.releaseFrame, ...sightings.map((s) => s.frame), ...(upright ? [upright.frame] : [])]);

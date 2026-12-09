@@ -388,7 +388,7 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
         dbg?.(`ball: ${kmh.toFixed(1)} km/h ± ${tr.release.kmh.sigma.toFixed(1)}, ${tr.used} sightings, ${tr.rmsPx.toFixed(2)} px off the flight; leaves the hand at x ${tr.release.p[0].toFixed(3)} y ${tr.release.p[1].toFixed(3)} z ${tr.release.p[2].toFixed(3)} t ${tr.release.t.toFixed(4)} (told: z ${measured ? measured.z.toFixed(3) : "-"} y ${measured ? measured.height.toFixed(3) : "-"})`);
         if (tr.used < 6 || tr.rmsPx > Math.max(2.5, w / 600) || kmh < 55 || kmh > 165 || tr.release.kmh.sigma > 0.15 * kmh) return;
         const moved = a.hints.releaseFrame !== hints.releaseFrame;
-        const withBall = await api.patch(id, { track: { ...T.recordOf(tCam, found.markFrame, tMarks, null, a.sightings, sc.shifts, tr, a.hints), measured: measured ? [measured.z, measured.zSigma, measured.height, measured.heightSigma, ...(measured.frame != null ? [measured.frame] : [])] : null, release: moved ? a.hints.releaseFrame : null, releaseSigma: moved ? 1.5 : null } });
+        const withBall = await api.patch(id, { track: { ...T.recordOf(tCam, found.markFrame, tMarks, null, a.sightings, sc.shifts, tr, a.hints), measured: measured ? [measured.z, measured.zSigma, measured.height, measured.heightSigma, ...(measured.frame != null ? [measured.frame] : [])] : null, release: moved ? a.hints.releaseFrame : null, releaseSigma: moved ? 1.5 : null, unchecked: true } });
         if (!alive) return;
         setMeta(withBall);
         flash(`Ball tracked: ${Math.round(kmh)} km/h out of the hand. Open "Ball tracked" or "Face it" to see it.`);

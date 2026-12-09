@@ -470,6 +470,7 @@ function cleanTrack(t: unknown): TrackRecord | null {
     measured: Array.isArray(r.measured) && (r.measured.length === 4 || r.measured.length === 5) && r.measured.every((v) => typeof v === "number" && Number.isFinite(v)) ? r.measured.slice() : null,
     release: Number.isInteger(r.release) ? r.release : null, releaseSigma: typeof r.releaseSigma === "number" && r.releaseSigma > 0 ? r.releaseSigma : null,
     releaseP: Array.isArray(r.releaseP) && r.releaseP.length === 3 && r.releaseP.every((v) => typeof v === "number" && Number.isFinite(v)) ? r.releaseP.slice() : null,
+    ...(r.unchecked === true ? { unchecked: true } : {}),
   };
 }
 function cleanCrease(c: unknown): CreaseRecord | null {
@@ -1031,7 +1032,7 @@ export const api = {
     // every ball whose flight was tracked: where it pitched, on what line and how fast (lib/pitchmap.ts)
     const balls = mine.filter((m) => m.status === "done" && m.track).sort((a, b) => a.created - b.created)
       .map((m) => ({ id: m.id, created: m.created, name: m.name, kmh: m.track!.kmh, kmhSigma: m.track!.kmhSigma, length: m.track!.length, line: m.track!.line,
-        hitting: m.track!.hitting, swing: m.track!.swing, deviation: m.track!.deviation }));
+        hitting: m.track!.hitting, swing: m.track!.swing, deviation: m.track!.deviation, ...(m.track!.unchecked ? { unchecked: true } : {}) }));
     const prog = playerProgress(p, mine.map((m) => ({ meta: m, summary: m.summary })));
     // a ball filmed by two cameras: each session knows its pair (for a link to both together)
     const sessions = prog.sessions.map((x: { id: string }) => ({ ...x, pair: metas.get(x.id)?.pair ?? null }));

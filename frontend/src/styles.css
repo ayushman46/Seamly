@@ -1476,3 +1476,4 @@ body.pace-measuring { padding-bottom: 150px; }
 .smap-bars em { font-style: normal; font-family: var(--mono); color: var(--c-text); text-align: right; }
 .smap-note { font-size: 13px; margin: 12px 0 0; max-width: 460px; }
 @media (max-width: 640px) { .smap-grid { grid-template-columns: minmax(0, 1fr); } .smap-pic { max-width: 260px; } }
+.smap .dot.unchecked { stroke-dasharray: 2 1.4; }
