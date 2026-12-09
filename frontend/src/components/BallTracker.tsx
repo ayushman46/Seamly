@@ -779,14 +779,14 @@ function PitchMap({ tr }: { tr: Tracked }) {
 function StumpsView({ tr }: { tr: Tracked }) {
   const st = tr.stumps;
   const W = 150, H = 300, s = 150, cx = W / 2, gy = H - 22;   // 150 px to the metre
-  const X = (x: number) => cx - x * s, Y = (y: number) => gy - y * s;   // seen from the bowler's end... mirrored so off (to a right-hander) is on the left as the batter sees it
+  const X = (x: number) => cx + x * s, Y = (y: number) => gy - y * s;   // seen from the bowler's end, the same way round as the pitch map beside it: a right-hander's off side (-x) is on the left
   if (!st) return <svg viewBox={`0 0 ${W} ${H}`} className="trk-wicket" role="img" aria-label="The ball did not reach the stumps" />;
   const bx = Math.max(-0.46, Math.min(0.46, st.x.value)), by = Math.max(0.03, Math.min(1.78, st.height.value));
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="trk-wicket" role="img" aria-label={`At the stumps: ${cm(st.height.value)} up, ${st.hitting}`}>
       <line x1={0} y1={gy} x2={W} y2={gy} className="ground" />
       {[-STUMP_X, 0, STUMP_X].map((sx) => <rect key={sx} x={X(sx) - 0.019 * s} y={Y(STUMP_H)} width={0.038 * s} height={STUMP_H * s} rx={2} className="stump" />)}
-      <rect x={X(STUMP_X) - 0.019 * s} y={Y(STUMP_H) - 3} width={STUMPS_W * s + 0.038 * s} height={3} className="stump" />
+      <rect x={X(-STUMP_X) - 0.019 * s} y={Y(STUMP_H) - 3} width={STUMPS_W * s + 0.038 * s} height={3} className="stump" />
       <ellipse cx={X(bx)} cy={Y(by)} rx={BALL_R * s + 2 * st.x.sigma * s} ry={BALL_R * s + 2 * st.height.sigma * s} className="doubt" />
       <circle cx={X(bx)} cy={Y(by)} r={BALL_R * s} className={`ball ${st.hitting}`} />
       <text x={4} y={H - 6} className="cap">from the bowler's end · {st.hitting === "close" ? "too close to call" : st.hitting}</text>

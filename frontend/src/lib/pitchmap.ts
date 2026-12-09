@@ -12,6 +12,8 @@ export interface MapBall {
   length: number | null; line: number | null;
   hitting: "hitting" | "missing" | "close" | null;
   swing: number; deviation: number | null;
+  /** At the batter's stumps: how high the ball is and how far across from the middle stump, metres. */
+  height?: number | null; atX?: number | null;
   unchecked?: boolean;   // tracked with no help and not looked at since
 }
 

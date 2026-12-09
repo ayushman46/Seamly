@@ -1484,3 +1484,7 @@ body.pace-measuring { padding-bottom: 150px; }
 /* the pitch of the last delivery, offered for the next from the same camera */
 .trk-prev { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--c-accent-line); background: var(--c-accent-soft); border-radius: 12px; line-height: 1.45; }
 .trk-prev span { flex: 1 1 180px; }
+
+/* every tracked ball at the batter's stumps, under the pitch map */
+.smap-pic svg.smap-bee { margin-top: 10px; }
+.smap-bee .ball { cursor: pointer; }

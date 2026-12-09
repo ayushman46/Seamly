@@ -375,6 +375,8 @@ export interface TrackRecord {
   kmh: number; kmhSigma: number;
   length: number | null; line: number | null; swing: number; deviation: number | null;
   height: number | null; hitting: "hitting" | "missing" | "close" | null;
+  /** Where the ball passes the batter's stumps, metres across from the middle stump (the same way round as `line`); beside `height`. */
+  atX?: number | null;
   rmsPx: number;
   /** Found with no help and kept without anyone looking at it (lib/autoball.ts); cleared when it is saved from the tracker. */
   unchecked?: boolean;
@@ -389,7 +391,7 @@ export function recordOf(cam: Camera, markFrame: number, marks: Mark[], upright:
     kmh: r2(tr.release.kmh.value), kmhSigma: r2(tr.release.kmh.sigma),
     length: tr.pitch ? r2(tr.pitch.length.value) : null, line: tr.pitch ? r2(tr.pitch.line.value) : null,
     swing: r2(tr.swing.value), deviation: tr.deviation ? r2(tr.deviation.value) : null,
-    height: tr.stumps ? r2(tr.stumps.height.value) : null, hitting: tr.stumps?.hitting ?? null, rmsPx: r2(tr.rmsPx),
+    height: tr.stumps ? r2(tr.stumps.height.value) : null, atX: tr.stumps ? r2(tr.stumps.x.value) : null, hitting: tr.stumps?.hitting ?? null, rmsPx: r2(tr.rmsPx),
   };
 }
 export const shiftsOf = (rec: TrackRecord): Map<number, Shift> => new Map(rec.shifts.map(([f, s, dx, dy]) => [f, { s, dx, dy, matched: 0 }]));

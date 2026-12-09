@@ -64,3 +64,14 @@ describe("the next delivery to track", () => {
     expect(nextUntracked(list, here)).toBeNull();
   });
 });
+
+import { recordOf } from "../src/lib/tracker";
+describe("a kept ball track", () => {
+  it("keeps where the ball passes the stumps, across and up", () => {
+    const tr = { release: { p: [0, 2, -1], kmh: { value: 120, sigma: 3 } }, pitch: null, swing: { value: 0, sigma: 0 }, deviation: null,
+      stumps: { p: [-0.123, 0.456, -20], x: { value: -0.123, sigma: 0.02 }, height: { value: 0.456, sigma: 0.03 }, hitting: "hitting", measured: true }, rmsPx: 1.2 };
+    const rec = recordOf({ w: 1280, h: 720 } as never, 10, [], null, [], new Map(), tr as never, { releaseFrame: 10 } as never);
+    expect(rec.atX).toBe(-0.12);
+    expect(rec.height).toBe(0.46);
+  });
+});

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LENGTHS } from "../lib/flight";
 import { STUMP_X } from "../lib/camcal";
+import { STUMP_H, STUMPS_W, BALL_R } from "../lib/flight";
 import { DATE_LOCALE } from "../lib/format";
 import { summarise, days, mapWords, lineKey, LINE_LABEL, type MapBall, type MapSummary } from "../lib/pitchmap";
 import { renderMapCard } from "../lib/mapCard";
@@ -117,6 +118,7 @@ export default function SessionMap({ balls, go, untracked = [], name }: { balls:
   const dateOf = (key: string) => new Date(key).toLocaleDateString(DATE_LOCALE, { day: "numeric", month: "short" });
   const words = mapWords(s);
   const unchecked = shown.filter((b) => b.unchecked).length;
+  const atStumps = shown.filter((b) => typeof b.atX === "number" && typeof b.height === "number");
   const hv = hover ? shown.find((b) => b.id === hover) : null;
   return (
     <section className="card card-pad smap-card" aria-labelledby="smap-title">
@@ -155,6 +157,26 @@ export default function SessionMap({ balls, go, untracked = [], name }: { balls:
             <text x={4} y={9} className="cap">batter's stumps · width ×{WX}</text>
             <text x={4} y={H - 4} className="cap">towards the bowler</text>
           </svg>
+          {atStumps.length > 0 && (() => {
+            // the batter's wicket from the bowler's end: 110 px to the metre, 85 cm either side, up to head height
+            const BW = 190, BH = 172, k = 110, bx = BW / 2, gy = BH - 20;
+            const BX = (x: number) => bx + Math.max(-0.82, Math.min(0.82, x)) * k, BY = (y: number) => gy - Math.max(0.02, Math.min(1.36, y)) * k;
+            return (
+              <svg viewBox={`0 0 ${BW} ${BH}`} className="trk-wicket smap-bee" role="img" aria-label={`Where ${atStumps.length} tracked ${atStumps.length === 1 ? "ball" : "balls"} passed the batter's stumps`}>
+                <line x1={0} y1={gy} x2={BW} y2={gy} className="ground" />
+                {[-STUMP_X, 0, STUMP_X].map((sx) => <rect key={sx} x={BX(sx) - 0.019 * k} y={BY(STUMP_H)} width={0.038 * k} height={STUMP_H * k} rx={1.5} className="stump" />)}
+                <rect x={BX(-STUMP_X) - 0.019 * k} y={BY(STUMP_H) - 2.5} width={(STUMPS_W + 0.038) * k} height={2.5} className="stump" />
+                {atStumps.map((b) => (
+                  <circle key={b.id} cx={BX(b.atX!)} cy={BY(b.height!)} r={hover === b.id ? BALL_R * k + 1.6 : BALL_R * k}
+                    className={`ball ${b.hitting ?? "missing"}`} opacity={hover && hover !== b.id ? 0.45 : 0.95}
+                    onMouseEnter={() => setHover(b.id)} onMouseLeave={() => setHover(null)} onClick={() => go(`/a/${b.id}`)} />
+                ))}
+                <text x={4} y={10} className="cap">at the stumps · from the bowler's end</text>
+                <text x={4} y={BH - 5} className="cap">{batter === "right" ? "off side" : "leg side"}</text>
+                <text x={BW - 4} y={BH - 5} className="cap" textAnchor="end">{batter === "right" ? "leg side" : "off side"}</text>
+              </svg>
+            );
+          })()}
           <p className="faint smap-hover" aria-live="polite">
             {hv ? `${hv.name ?? "Delivery"}: ${Math.round(hv.kmh)} km/h${hv.length !== null ? `, ${hv.length.toFixed(1)} m` : ""}${hv.line !== null ? `, ${LINE_LABEL[lineKey(hv.line, batter)].toLowerCase()}` : ""}`
               : "Each dot is a tracked ball: pick one to open it. Filled dots were hitting the stumps."}
