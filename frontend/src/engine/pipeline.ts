@@ -520,6 +520,9 @@ async function stageA(src: FrameSource, opts: Options, models: Models, prog: Pro
   prog.stage("lift", 0);
   const seq = cocoToH36m(kpS, kc);
   const X = await models.lifter.liftResampled(seq, fps);
+  // the same joints under the other left/right labels, lifted afresh: what stage B takes when it finds the detector
+  // took the bowler's back for the front (the lifter is trained on bowlers from behind and reads the labels as the facing)
+  const X_alt = await models.lifter.liftResampled(seq.map((f) => H36M_FLIP.map((j) => f[j])), fps);
   const mot = [];
   for (let fr = f0; fr < f1; fr++) mot.push(motions.get(fr) ?? IDENTITY);
   mot[0] = IDENTITY;
@@ -527,7 +530,7 @@ async function stageA(src: FrameSource, opts: Options, models: Models, prog: Pro
   for (let fr = f0; fr < f1; fr++) bbox.push(boxes.get(fr) ?? [NaN, NaN, NaN, NaN]);
   const meanKc = kc.flat().reduce((a, b) => a + b, 0) / Math.max(1, kc.length * 17);
   const stageA: StageA = {
-    X, seq, kp, kp_s: kpS, kc, motions: mot, bbox, timestamps: info.timestamps, feet,
+    X, X_alt, seq, kp, kp_s: kpS, kc, motions: mot, bbox, timestamps: info.timestamps, feet,
     meta: {
       version: 3, video: videoInfoDict(info), analysis_window: { start: f0, end: f1 }, display_scale: ds, fps: info.fps,
       options: opts, bowler: { track: chosen.track, shot: chosen.shot, score: trackScoreDict(chosen) },
@@ -613,7 +616,9 @@ export interface StageBOut {
  *  joints relabelled and turned round in depth. The lifter built a body facing the camera, and the same joints
  *  under the other labels are that body's mirror image, not a body seen from behind (rendered deliveries from
  *  behind: 3D joints 265 mm out as the mirror image, 190 turned round; lifting the relabelled joints afresh, 198).
- *  `alt` is such a fresh lift, for a lifter that reads a back view properly; none is made at present. */
+ *  `alt` is such a fresh lift, made in stage A since the lifter was trained on bowling deliveries from every side
+ *  (docs/ACCURACY.md 9r): it reads the labels as the facing, and its own answer is better than the turned one
+ *  (rendered deliveries from behind: 108 mm). Analyses stored before that have no `alt` and are turned round. */
 function mirror3d(X: Arr3, alt: Arr3 | null): [Arr3, Arr3 | null] {
   if (alt && alt.length === X.length) return [alt, X];
   return [X.map((f) => H36M_FLIP.map((j) => [f[j][0], f[j][1], -f[j][2]])), null];

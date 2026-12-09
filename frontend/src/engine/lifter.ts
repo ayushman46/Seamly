@@ -83,7 +83,7 @@ export class Lifter {
   private constructor(private s: ort.InferenceSession | null, private w: WorkerSession | null) {}
 
   static async load(onProgress?: (f: number) => void): Promise<Lifter> {
-    const bytes = await fetchModel("motionbert_lite_int8.onnx", onProgress);
+    const bytes = await fetchModel("motionbert_lite_bowl_int8.onnx", onProgress);
     try {
       const w = new WorkerSession(new Worker(new URL("./lifter.worker.ts", import.meta.url), { type: "module" }));
       const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);

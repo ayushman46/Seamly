@@ -1110,6 +1110,33 @@ A hand-checked answer was wrong again: ipl11's release is at frame 17 (the frame
 the frames where the two meet. On the frames two judges agreed were exchanged it put right 2 and exchanged 10 that
 both had called right.
 
+## 9r. A 3D lifter trained on bowling (2026-12-10)
+
+The lifter (MotionBERT-Lite) was trained on everyday movement filmed mostly from the front. A fast bowler seen from
+behind, arm over the head and trunk bent sideways, is outside what it learned: rendered deliveries from behind came
+out 190 mm from the truth per joint, and on real clips the body was often folded or flattened in depth.
+
+It was fine-tuned on bowling: 1600 rendered deliveries with exact 3D joints (`backend/tools/synth_lift3d.py`, every
+camera side, the 2D joints as the app's own pose model reads them) and 5600 more deliveries of joints alone with varied
+bodies, actions and cameras. The left/right labels it is given carry which way the bowler faces, so when stage B finds
+the detector took the back for the front, stage A's second lift under the other labels (`X_alt`) is used as it stands.
+
+| | before | after |
+|---|---|---|
+| Rendered deliveries it never saw, per joint after alignment | 126 mm | 36 mm |
+| Bench, from behind (17 separate rendered clips, through the whole app) | 189 mm | 108 mm |
+| Bench, from the side | 86 mm | 76 mm |
+| Real clips, blind side-and-top views, 41 clips each judged twice | preferred 5 times | preferred 67 times (10 no difference) |
+
+By view on real clips: from behind 32 to 3, from in front 26 to 1, from the side 9 to 1 with 6 no difference. One clip
+(bumrah) was better before by both judges. Events, arm calls and the pitch measurements did not change (the same
+dumps, replayed). The int8 file the browser runs scores as the float model does (108.2 against 107.3 mm from behind).
+Stride length from the side on the bench went from 1.6 to 2.4 % of height; nothing else moved.
+
+The judges saw stick figures from the side and from above next to the video frames, without knowing which lifter
+drew which (`frontend/_local/loop/lift/sidesheets.py`); what they reward is a believable body that agrees with the
+video, not millimetres. The millimetres are from rendered clips only: there is no 3D truth for real footage here.
+
 ## 10. Still to do
 
 - Telling an umpire's signal or a fielder from a bowler when the clip has no clear delivery near the camera (§9j), and the
