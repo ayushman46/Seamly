@@ -92,6 +92,27 @@ export function mapWords(s: MapSummary): string | null {
     + `the lengths are ${tight} (they vary by about ${g.length.toFixed(1)} m, the lines by ${Math.round(g.line * 100)} cm).`;
 }
 
+/** A zone to aim at: a stretch of length (metres from the batter's stumps) and of line (metres, the same sign as a ball's line). */
+export type TargetKey = "channel" | "stumps" | "yorker";
+export const TARGETS: { key: TargetKey; name: string }[] = [
+  { key: "channel", name: "Good length, just outside off" }, { key: "stumps", name: "Good length, on the stumps" }, { key: "yorker", name: "Yorker at the stumps" },
+];
+export function targetZone(key: TargetKey, batter: "right" | "left" = "right"): { from: number; to: number; x0: number; x1: number } {
+  if (key === "yorker") return { from: 0, to: 2, x0: -ON_STUMPS, x1: ON_STUMPS };
+  if (key === "stumps") return { from: 6, to: 8, x0: -ON_STUMPS, x1: ON_STUMPS };
+  // from off stump to a foot and a bit outside it (off is the negative side for a right-hander)
+  const a = STUMPS_W / 2 - 0.04, b = STUMPS_W / 2 + 0.36;
+  return batter === "right" ? { from: 6, to: 8, x0: -b, x1: -a } : { from: 6, to: 8, x0: a, x1: b };
+}
+/** How many of the balls that pitched landed in the zone, and how many more would have with the tracker's own doubt
+ * left out of it (those within 30 cm of length or 8 cm of line of the edge: "near"). */
+export function targetHits(balls: MapBall[], key: TargetKey, batter: "right" | "left" = "right"): { n: number; hit: number; near: number; ids: string[] } {
+  const z = targetZone(key, batter), pitched = balls.filter((b) => b.length !== null && b.line !== null);
+  const inside = (b: MapBall, dl: number, dx: number) => b.length! >= z.from - dl && b.length! < z.to + dl && b.line! >= z.x0 - dx && b.line! <= z.x1 + dx;
+  const hits = pitched.filter((b) => inside(b, 0, 0));
+  return { n: pitched.length, hit: hits.length, near: pitched.filter((b) => !inside(b, 0, 0) && inside(b, 0.3, 0.08)).length, ids: hits.map((b) => b.id) };
+}
+
 /**
  * One day's balls against the day before it: pace, how many pitched on a good length, and how tightly the lengths
  * were grouped. `dayKey` is a days() key, or null for the newest day. Null when either day has fewer than three balls

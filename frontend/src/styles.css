@@ -1500,3 +1500,8 @@ table.smap-tbl { width: 100%; min-width: 760px; border-collapse: collapse; font-
 table.smap-tbl th { text-align: left; color: var(--c-text-3); font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: 0.08em; padding: 8px 10px; border-bottom: 1px solid var(--c-line-2); font-weight: 600; }
 table.smap-tbl td { padding: 9px 10px; border-bottom: 1px solid var(--c-line); white-space: nowrap; font-variant-numeric: tabular-nums; }
 table.smap-tbl tr.on td { background: rgba(255, 255, 255, 0.04); }
+
+.smap .target { fill: rgba(16, 185, 129, 0.22); stroke: rgba(17, 24, 39, 0.9); stroke-width: 1.1; pointer-events: none; }
+.smap-target { margin-top: 12px; }
+.smap-target .smap-h { display: block; margin-bottom: 4px; }
+.smap-target select { max-width: 100%; }

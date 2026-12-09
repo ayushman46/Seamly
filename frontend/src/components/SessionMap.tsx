@@ -3,7 +3,7 @@ import { LENGTHS, lengthName } from "../lib/flight";
 import { STUMP_X } from "../lib/camcal";
 import { STUMP_H, STUMPS_W, BALL_R } from "../lib/flight";
 import { DATE_LOCALE } from "../lib/format";
-import { summarise, days, mapWords, lineKey, LINE_LABEL, releaseSummary, sinceLast, releaseWords, mapCsv, type MapBall, type MapSummary } from "../lib/pitchmap";
+import { summarise, days, mapWords, lineKey, LINE_LABEL, releaseSummary, sinceLast, TARGETS, targetHits, targetZone, type TargetKey, releaseWords, mapCsv, type MapBall, type MapSummary } from "../lib/pitchmap";
 import { renderMapCard } from "../lib/mapCard";
 import { IAlert, IDownload, IUpload, IX } from "./Icons";
 
@@ -99,6 +99,9 @@ export default function SessionMap({ balls, go, untracked = [], name }: { balls:
     try { return localStorage.getItem("seamly-batter") === "left" ? "left" : "right"; } catch { return "right"; }
   });
   const [hover, setHover] = useState<string | null>(null);
+  const [target, setTarget] = useState<TargetKey | "">(() => {
+    try { const v = localStorage.getItem("seamly-target"); return TARGETS.some((t) => t.key === v) ? (v as TargetKey) : ""; } catch { return ""; }
+  });
   const ds = useMemo(() => days(balls), [balls]);
   const shown = useMemo(() => (day === "all" ? balls : balls.filter((b) => new Date(b.created * 1000).toDateString() === day)), [balls, day]);
   const s = useMemo(() => summarise(shown, batter), [shown, batter]);
@@ -120,6 +123,8 @@ export default function SessionMap({ balls, go, untracked = [], name }: { balls:
   const unchecked = shown.filter((b) => b.unchecked).length;
   const atStumps = shown.filter((b) => typeof b.atX === "number" && typeof b.height === "number");
   const rel = releaseSummary(shown);
+  const zone = target ? targetZone(target, batter) : null, hits = target ? targetHits(shown, target, batter) : null;
+  const aim = (v: string) => { setTarget(v as TargetKey | ""); try { localStorage.setItem("seamly-target", v); } catch { /* private window */ } };
   const since = sinceLast(balls, day === "all" ? null : day);
   const hv = hover ? shown.find((b) => b.id === hover) : null;
   return (
@@ -148,6 +153,7 @@ export default function SessionMap({ balls, go, untracked = [], name }: { balls:
             {LENGTHS.map((b) => <text key={b.name} x={X(-1.5) + 3} y={Y(b.from) + 9} className="band">{b.name}</text>)}
             <g className="crease"><line x1={X(-1.32)} y1={Y(0)} x2={X(1.32)} y2={Y(0)} /><line x1={X(-1.5)} y1={Y(1.22)} x2={X(1.5)} y2={Y(1.22)} /></g>
             {[-STUMP_X, 0, STUMP_X].map((sx) => <circle key={sx} cx={X(sx)} cy={Y(0)} r={1.8} className="stump" />)}
+            {zone && <rect x={X(zone.x0)} y={Y(zone.from)} width={X(zone.x1) - X(zone.x0)} height={(zone.to - zone.from) * m} className="target" />}
             {s.group && <ellipse cx={X(s.group.centre[0])} cy={Y(s.group.centre[1])} rx={Math.max(3, s.group.line * m * WX)} ry={Math.max(3, s.group.length * m)} className="group" />}
             {shown.filter((b) => b.length !== null && b.line !== null).map((b) => (
               <circle key={b.id} cx={X(b.line!)} cy={Y(b.length!)} r={hover === b.id ? 4.6 : 3.4}
@@ -184,6 +190,16 @@ export default function SessionMap({ balls, go, untracked = [], name }: { balls:
               ))}
             </ul>
           </>}
+          {s.pitched > 0 && (
+            <div className="smap-target">
+              <label htmlFor="smap-target" className="smap-h">Target</label>
+              <select id="smap-target" className="input sm" value={target} onChange={(e) => aim(e.target.value)}>
+                <option value="">None</option>
+                {TARGETS.map((t) => <option key={t.key} value={t.key}>{t.name}</option>)}
+              </select>
+              {hits && <p className="smap-note"><b>{hits.hit} of {hits.n}</b> landed in it ({Math.round((100 * hits.hit) / hits.n)}%){hits.near > 0 ? `; ${hits.near} more within the tracker's own doubt of the edge` : ""}. The box on the map is the target.</p>}
+            </div>
+          )}
           {s.called > 0 && (
             <p className="smap-note"><b>{s.hitting} of {s.called}</b> would have hit the stumps{s.close > 0 ? ` (${s.close} too close to call)` : ""}.</p>
           )}

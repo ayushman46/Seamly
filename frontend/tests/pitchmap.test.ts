@@ -135,3 +135,18 @@ describe("one day against the day before", () => {
     expect(sinceLast([...old, ...now], r.before)).toBeNull();   // nothing before the first day
   });
 });
+
+import { targetHits, targetZone } from "../src/lib/pitchmap";
+describe("a target on the pitch map", () => {
+  const tb = (id: string, length: number | null, line: number | null) => ({ id, created: 1, kmh: 120, kmhSigma: 3, length, line, hitting: null, swing: 0, deviation: 0 });
+  it("is outside off for either hand", () => {
+    expect(targetZone("channel", "right").x1).toBeLessThan(0);
+    expect(targetZone("channel", "left").x0).toBeGreaterThan(0);
+  });
+  it("counts the balls in it, and those within doubt of the edge", () => {
+    const bs = [tb("a", 7, -0.2), tb("b", 7, 0.2), tb("c", 8.2, -0.2), tb("d", 3, -0.2), tb("e", null, null)];
+    expect(targetHits(bs, "channel", "right")).toEqual({ n: 4, hit: 1, near: 1, ids: ["a"] });
+    expect(targetHits(bs, "channel", "left").ids).toEqual(["b"]);
+    expect(targetHits([tb("y", 1, 0)], "yorker").hit).toBe(1);
+  });
+});
