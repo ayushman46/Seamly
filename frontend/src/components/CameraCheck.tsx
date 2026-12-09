@@ -220,6 +220,12 @@ export default function CameraCheck({ go }: { go: (to: string) => void }) {
                 </li>
               ))}
             </ul>
+            {view === "behind" && (
+              <p className="faint" style={{ fontSize: 13, margin: "10px 0 0" }}>
+                For ball tracking and the pitch map: keep <b>both sets of stumps</b> in the picture, and leave the phone on its stand between balls.
+                The pitch is then marked once and every ball of the spell reuses it.
+              </p>
+            )}
             {isReady && (
               <div className="cam-ready">
                 <p>

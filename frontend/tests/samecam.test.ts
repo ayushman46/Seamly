@@ -75,3 +75,16 @@ describe("a kept ball track", () => {
     expect(rec.height).toBe(0.46);
   });
 });
+
+describe("deliveries cut from one video", () => {
+  it("are the same camera whatever the time between them, and come before a nearer clip of another video", () => {
+    const list = [meta("src", 1_000, { track: track() }), meta("near", 9_990, { track: track() })];
+    const got = sameCamera(list, { ...me, source_id: "src" });
+    expect(got?.id).toBe("src");
+    expect(got?.sameVideo).toBe(true);
+    const sib = sameCamera([meta("sib", 1_000, { track: track(), source_id: "vid" } as Partial<AnalysisMeta>)], { ...me, source_id: "vid" });
+    expect(sib?.sameVideo).toBe(true);
+    expect(sameCamera(list, me)?.id).toBe("near");
+    expect(sameCamera(list, me)?.sameVideo).toBe(false);
+  });
+});

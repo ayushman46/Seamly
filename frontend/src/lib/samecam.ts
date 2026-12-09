@@ -4,7 +4,9 @@
 import type { AnalysisMeta } from "../types";
 import type { Mark } from "./camcal";
 
-export interface CamSource { id: string; name: string; created: number; w: number; h: number; marks: Mark[]; markFrame: number }
+export interface CamSource { id: string; name: string; created: number; w: number; h: number; marks: Mark[]; markFrame: number;
+  /** Cut from the same video as this clip: the same camera for certain, unless the phone was moved while it filmed. */
+  sameVideo: boolean }
 
 /** How far apart in time two clips can be and still be offered as "the same session": seconds. */
 export const SAME_SESSION_S = 6 * 3600;
@@ -12,9 +14,10 @@ export const SAME_SESSION_S = 6 * 3600;
 /**
  * The delivery whose pitch marks are the best start for this clip: another analysis, filmed in the same shape of
  * picture and within the same session, nearest in time. A track someone looked at is preferred over one kept with no
- * one looking. Null when there is none.
+ * one looking, and a delivery cut from the same video over any other. Null when there is none.
  */
-export function sameCamera(list: AnalysisMeta[], me: { id: string; created: number; w: number; h: number }): CamSource | null {
+export function sameCamera(list: AnalysisMeta[], me: { id: string; created: number; w: number; h: number; source_id?: string | null }): CamSource | null {
+  const mySource = me.source_id ?? me.id;
   let best: CamSource | null = null, bestCost = Infinity;
   for (const m of list) {
     if (m.id === me.id || m.status !== "done") continue;
@@ -24,10 +27,10 @@ export function sameCamera(list: AnalysisMeta[], me: { id: string; created: numb
         ? { w: o.w, h: o.h, marks: o.far?.length ? [...o.marks.filter((k) => k.end === "bowler"), ...o.far] : o.marks, markFrame: o.markFrame, loose: false } : null;
     if (!src || !(src.w > 0) || !(src.h > 0)) continue;
     if (Math.abs(src.w / src.h - me.w / me.h) > 0.01 * (me.w / me.h)) continue;
-    const gap = Math.abs((m.created ?? 0) - me.created);
-    if (!(gap <= SAME_SESSION_S)) continue;
-    const cost = gap + (src.loose ? SAME_SESSION_S : 0);
-    if (cost < bestCost) { bestCost = cost; best = { id: m.id, name: m.name, created: m.created, w: src.w, h: src.h, marks: src.marks, markFrame: src.markFrame }; }
+    const gap = Math.abs((m.created ?? 0) - me.created), sameVideo = (m.source_id ?? m.id) === mySource;
+    if (!sameVideo && !(gap <= SAME_SESSION_S)) continue;
+    const cost = Math.min(gap, SAME_SESSION_S) + (src.loose ? SAME_SESSION_S : 0) + (sameVideo ? 0 : 3 * SAME_SESSION_S);
+    if (cost < bestCost) { bestCost = cost; best = { id: m.id, name: m.name, created: m.created, w: src.w, h: src.h, marks: src.marks, markFrame: src.markFrame, sameVideo }; }
   }
   return best;
 }
