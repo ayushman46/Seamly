@@ -106,3 +106,13 @@ describe("the spell as a spreadsheet", () => {
     expect(lines[2]).toBe(`2,,${localDay(1_796_800_060)},126.0,4.0,,,,,,,,,,0.00,,no`);
   });
 });
+
+import { releaseLines } from "../src/lib/mapCard";
+describe("the release on the pitch map image", () => {
+  const rb = (id: string, release: [number, number] | null) => ({ id, created: 1, kmh: 120, kmhSigma: 3, length: 6, line: 0, hitting: null, swing: 0, deviation: 0, release });
+  it("is short lines, with the spread from three balls on", () => {
+    expect(releaseLines([rb("a", null)])).toEqual([]);
+    expect(releaseLines([rb("a", [0.02, 2.1])])).toEqual(["Let go 2.10 m up,", "over middle stump"]);
+    expect(releaseLines([rb("a", [-0.40, 2.00]), rb("b", [-0.44, 2.04]), rb("c", [-0.42, 1.96])])).toEqual(["Let go 2.00 m up,", "42 cm left of middle", "moving 2 cm across,", "4 cm up and down"]);
+  });
+});

@@ -68,6 +68,7 @@ export default function PlayerPage({ pid, go }: { pid: string; go: (to: string) 
   // the highest-scoring other delivery filmed from the latest one's angle: the overlay shows what changed
   const best = latest ? data.sessions.filter((x) => x.view === latest.view && x.id !== latest.id && x.score !== null)
     .reduce<typeof latest | null>((a, x) => (!a || (x.score ?? 0) > (a.score ?? 0) ? x : a), null) : null;
+  const kmhOf = new Map((data.pace ?? []).map((x) => [x.id, x.kmh] as [string, number]));
   const scorePts = data.sessions.filter((x) => x.score !== null).map((x) => ({ value: x.score as number, label: `${dateOf(x.created)} · ${x.name}`, id: x.id }));
 
   const save = async (fields: Partial<Player>) => {
@@ -300,6 +301,7 @@ export default function PlayerPage({ pid, go }: { pid: string; go: (to: string) 
                     <span className="mono faint" style={{ width: 64 }}>{dateOf(x.created)}</span>
                     <span className="grow" style={{ fontWeight: 600 }}>{x.name}</span>
                     <span className="chip">{VIEW_LABEL[x.view]}</span>
+                    {kmhOf.has(x.id) && <span className="chip hide-sm" title="Ball speed measured on this delivery">{Math.round(kmhOf.get(x.id)!)} km/h</span>}
                     {x.top && <span className="faint hide-sm" style={{ fontSize: 12 }}>Focus: {x.top.title}</span>}
                     <span className="score-pill static">{x.score ?? "–"}<small>/100</small></span>
                     <IChevronRight size={16} className="faint" />

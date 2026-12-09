@@ -306,12 +306,14 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
     setTracked(isTracked(t) ? withDoubt(t, c0, ms, st, shifts, h0, up) : t);
   }, [src, hints, meta.track]);
 
-  // a delivery cut from the same video has the same camera: its pitch is taken without asking, to be checked like any other
+  // a delivery cut from the same video has the same camera: its pitch is taken without asking and the ball looked for;
+  // "Back to the pitch marks" is there if the phone was moved while it filmed
   const tookPrev = useRef(false);
   useEffect(() => {
     if (tookPrev.current || !prev?.sameVideo || looking || pitchMode !== "taps" || pm.length || taps.length || meta.track) return;
     tookPrev.current = true;
     takePrev();
+    goOn.current = true;   // and straight on to the ball, as when the pitch is found with no help
   });
   // marks from the pitch finder, as if they had been tapped
   const adopt = (ms: Mark[], f: number, by: "auto" | "taps") => {
