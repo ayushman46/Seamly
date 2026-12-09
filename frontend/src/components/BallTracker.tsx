@@ -101,6 +101,9 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
   const [taps, setTaps] = useState<Pt[]>([]);
   const [foundBy, setFoundBy] = useState<"auto" | "taps" | "prev" | null>(null);
   const [tapsFailed, setTapsFailed] = useState(false);
+  // no creases to find (net matting, a worn pitch): the camera from the two middle stumps alone, foot and top, as for measuring on the pitch
+  const [four, setFour] = useState(false);
+  const fourTried = useRef(false);
   const goOn = useRef(false);
   // another delivery of the same session whose pitch is already marked: the same camera, if the phone has not moved
   const [prev, setPrev] = useState<CamSource | null>(null);
@@ -382,24 +385,24 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
   };
   const place = (p: Pt) => {
     if (!src || V.current.shown !== frame) return;
-    if (step === "marks" && pitchMode !== "hand" && onPitch) {
+    if (step === "marks" && pitchMode !== "hand" && (onPitch || four)) {
       // Measuring on the pitch: four taps, the foot and the top of the middle stump at each end, in any order. They
       // pair up by standing one above the other; the taller pair is the near stump. A level camera follows from
       // them alone (lib/camcal.ts), and the stump's own height is the ruler for every height.
       if (pm.length || looking) return;
-      const four = [...taps, p].slice(-4);
-      setTaps(four);
-      if (four.length < 4) return;
+      const q4 = [...taps, p].slice(-4);
+      setTaps(q4);
+      if (q4.length < 4) return;
       let best: [Pt, Pt, Pt, Pt] | null = null, cost = Infinity;
       for (const [a, b, c, d] of [[0, 1, 2, 3], [0, 2, 1, 3], [0, 3, 1, 2]]) {
-        const e = Math.abs(four[a][0] - four[b][0]) + Math.abs(four[c][0] - four[d][0]);
-        if (e < cost) { cost = e; best = [four[a], four[b], four[c], four[d]]; }
+        const e = Math.abs(q4[a][0] - q4[b][0]) + Math.abs(q4[c][0] - q4[d][0]);
+        if (e < cost) { cost = e; best = [q4[a], q4[b], q4[c], q4[d]]; }
       }
       const pair = (u: Pt, v: Pt) => (u[1] >= v[1] ? { base: u, top: v } : { base: v, top: u });
       const s1 = pair(best![0], best![1]), s2 = pair(best![2], best![3]);
       const tall = (q: { base: Pt; top: Pt }) => q.base[1] - q.top[1];
       const [near, far] = tall(s1) >= tall(s2) ? [s1, s2] : [s2, s1];
-      if (tall(far) < 4 || tall(near) < 1.15 * tall(far)) { setTaps([]); setTapsFailed(true); return; }
+      if (tall(far) < 4 || tall(near) < 1.15 * tall(far)) { fourTried.current = true; setTaps([]); setTapsFailed(true); return; }
       const stumps: PMark[] = [{ near: true, kind: "stump_base", px: near.base }, { near: true, kind: "stump_top", px: near.top }, { near: false, kind: "stump_base", px: far.base }, { near: false, kind: "stump_top", px: far.top }];
       let all = stumps;
       // the creases, when they can be picked out around the stumps AND agree with the camera the stumps give
@@ -428,7 +431,7 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
       const img = frameCanvas.current!.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, src.w, src.h);
       const r = Math.hypot(near[0] - far[0], near[1] - far[1]) > 0.08 * src.h ? findPitch(img.data, src.w, src.h, { near, far }) : null;
       if (pitchFound(r, true)) adopt(r.marks, frame, "taps");
-      else { setTaps([]); setTapsFailed(true); }
+      else { setTaps([]); setTapsFailed(true); setFour(true); }
       return;
     }
     if (step === "marks") {
@@ -594,11 +597,11 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
                   {looking ? <p className="trk-lead"><span className="pulse" /> Looking for the pitch: its creases are painted at distances the Laws fix, and that is all the camera needs.</p>
                     : pitchMode !== "hand" && !pm.length ? (
                       <>
-                        {onPitch ? <p className="trk-lead"><b>Tap the foot and the top of the middle stump, at each end</b>: four taps, in any order. Press, slide to aim with the magnifier, let go. The stumps are 71.1 cm tall and 20.12 m apart, and that is all the camera needs.{" "}
+                        {onPitch || four ? <p className="trk-lead"><b>Tap the foot and the top of the middle stump, at each end</b>: four taps, in any order. Press, slide to aim with the magnifier, let go. The stumps are 71.1 cm tall and 20.12 m apart, and that is all the camera needs.{" "}
                           {taps.length ? `${4 - taps.length} to go.` : "Pick a frame where both sets of stumps are in view first (the slider)."}</p>
                           : <p className="trk-lead"><b>Tap the middle stump at each end</b>, where it meets the ground. Seamly finds the creases around your two taps and works the camera out from them.{" "}
                           {taps.length === 1 ? "Now the other end." : "Pick a frame where both ends are in view first (the slider)."}</p>}
-                        {tapsFailed && <div className="notice warn" role="status">{onPitch ? "Those four taps do not make two stumps, one near and one far. Tap the foot and the top of the middle stump at each end again." : "The creases could not be picked out around those taps: they may be faint, worn or hidden in this frame. Try another frame, or mark the corners yourself."}</div>}
+                        {tapsFailed && <div className="notice warn" role="status">{onPitch || (four && taps.length === 0 && fourTried.current) ? "Those four taps do not make two stumps, one near and one far. Tap the foot and the top of the middle stump at each end again." : four ? "The creases could not be picked out around those taps: on net matting or a worn pitch there may be none to see. The stumps alone will do: tap the foot and the top of the middle stump at each end, four taps." : "The creases could not be picked out around those taps: they may be faint, worn or hidden in this frame. Try another frame, or mark the corners yourself."}</div>}
                         {prev && !onPitch && (
                           <div className="trk-prev">
                             <span>{prev.sameVideo ? <>From the same video as <b>{prev.name}</b>, whose pitch is already marked.</> : <>Phone not moved since <b>{prev.name}</b>? Its pitch is already marked.</>}</span>
@@ -607,12 +610,13 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
                         )}
                         <div className="trk-row">
                           <button type="button" className="btn sm" disabled={!taps.length} onClick={() => setTaps([])}>Clear</button>
+                          {!onPitch && !four && <button type="button" className="btn sm ghost" onClick={() => { setFour(true); setTaps([]); setTapsFailed(false); }}>No creases (nets)? Use the stumps alone</button>}
                           <button type="button" className="btn sm ghost" onClick={() => { setPitchMode("hand"); setTaps([]); }}>Mark the corners by hand instead</button>
                         </div>
                       </>
                     ) : pitchMode !== "hand" ? (
                       <>
-                        <p className="trk-lead"><ICheck size={14} /> <b>{onPitch ? `Camera worked out from the stumps${pm.length > 4 ? " and the creases" : ""}.` : foundBy === "prev" ? `Pitch taken from ${prev?.name ?? "the last delivery"}${prev?.sameVideo ? ", cut from the same video" : ""}.` : `Pitch found ${foundBy === "auto" ? "on its own" : "around your two taps"}.`}</b> The blue lines are the pitch as the camera sees it: they should sit on the creases{onPitch ? " and stand on the stumps" : ""} at both ends.{foundBy === "prev" ? " If they are off, the phone has moved since: tap the stumps again." : ""}</p>
+                        <p className="trk-lead"><ICheck size={14} /> <b>{onPitch || (four && foundBy === "taps") ? `Camera worked out from the stumps${pm.length > 4 ? " and the creases" : ""}.` : foundBy === "prev" ? `Pitch taken from ${prev?.name ?? "the last delivery"}${prev?.sameVideo ? ", cut from the same video" : ""}.` : `Pitch found ${foundBy === "auto" ? "on its own" : "around your two taps"}.`}</b> The blue lines are the pitch as the camera sees it: they should sit on the creases{onPitch || four ? " and stand on the stumps" : ""} at both ends.{foundBy === "prev" ? " If they are off, the phone has moved since: tap the stumps again." : ""}{!onPitch && four && foundBy === "taps" && pm.length === 4 ? " Two stumps fix the camera less firmly than painted creases do: each figure's ± says by how much." : ""}</p>
                         <div className="trk-row">
                           <button type="button" className="btn sm" onClick={() => { setPm([]); setTarget(0); setFoundBy(null); setTaps([]); setPitchMode("taps"); }}>Not right: tap the stumps again</button>
                           <button type="button" className="btn sm ghost" onClick={() => setPitchMode("hand")}>Adjust the corners by hand</button>
