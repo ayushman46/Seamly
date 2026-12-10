@@ -1505,3 +1505,4 @@ table.smap-tbl tr.on td { background: rgba(255, 255, 255, 0.04); }
 .smap-target { margin-top: 12px; }
 .smap-target .smap-h { display: block; margin-bottom: 4px; }
 .smap-target select { max-width: 100%; }
+.smap-auto { gap: 10px; margin-top: 10px; align-items: center; }

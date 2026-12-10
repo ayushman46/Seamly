@@ -216,7 +216,7 @@ export default function PlayerPage({ pid, go }: { pid: string; go: (to: string) 
               );
             })()}
 
-            {((data.balls?.length ?? 0) > 0 || (data.untracked?.length ?? 0) > 0) && <SessionMap balls={data.balls ?? []} go={go} untracked={data.untracked ?? []} name={data.player.name} />}
+            {((data.balls?.length ?? 0) > 0 || (data.untracked?.length ?? 0) > 0) && <SessionMap balls={data.balls ?? []} go={go} untracked={data.untracked ?? []} name={data.player.name} onChanged={() => { api.progress(pid).then(setData).catch(() => undefined); }} />}
 
             {data.focus && (
               <div className="card card-pad focus-card">

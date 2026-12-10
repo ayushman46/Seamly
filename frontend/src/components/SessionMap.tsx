@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { MODE, api } from "../api";
 import { LENGTHS, lengthName } from "../lib/flight";
 import { STUMP_X } from "../lib/camcal";
 import { STUMP_H, STUMPS_W, BALL_R } from "../lib/flight";
@@ -12,8 +13,32 @@ const FAR = 14;   // metres of pitch shown from the batter's stumps
 
 /** Every tracked ball of a player on one pitch: the pitch map, the lengths and lines, the speeds and the stumps. */
 /** Deliveries filmed from behind or in front whose ball has not been tracked yet: a way in to each. */
-function Untracked({ list, go }: { list: { id: string; name: string }[]; go: (to: string) => void }) {
-  if (!list.length) return null;
+function Untracked({ list, go, onChanged }: { list: { id: string; name: string }[]; go: (to: string) => void; onChanged?: () => void }) {
+  // "Track them with no help": each ball is looked for with the camera of a delivery already marked from the same spot
+  const [run, setRun] = useState<{ i: number; n: number; frac: number } | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
+  const stop = useRef(false);
+  useEffect(() => () => { stop.current = true; }, []);
+  const all = async () => {
+    stop.current = false; setSaid(null);
+    const ids = list.map((u) => u.id);
+    let got = 0, noCam = 0, tried = 0;
+    try {
+      const { trackUnaided } = await import("../lib/autoball");
+      for (let i = 0; i < ids.length && !stop.current; i++) {
+        setRun({ i, n: ids.length, frac: 0 });
+        const r = await trackUnaided(ids[i], await api.list(), (f) => setRun({ i, n: ids.length, frac: f }), () => stop.current).catch(() => ({ ok: false as const, why: "not-found" as const }));
+        if (r.ok) got++; else if (r.why === "no-camera") noCam++;
+        if (r.ok || r.why !== "stopped") tried++;
+      }
+      setSaid(got === 0 && noCam === tried && tried > 0 ? "None of these has a delivery with its pitch marked from the same spot yet: track one by hand first, then try again."
+        : `${got} of ${tried} tracked${got > 0 ? " (dashed dots on the map until you have checked them)" : ""}.${tried - got > 0 ? ` The other ${tried - got} need${tried - got === 1 ? "s" : ""} your taps: pick ${tried - got === 1 ? "it" : "one"} below.` : ""}`);
+    } catch (e) { setSaid((e as Error).message); }
+    setRun(null);
+    if (got > 0) onChanged?.();
+  };
+  if (!list.length && !said) return null;
+  if (!list.length) return <div className="smap-todo"><p role="status">{said}</p></div>;
   return (
     <div className="smap-todo">
       <p><b>{list.length}</b> {list.length === 1 ? "delivery" : "deliveries"} filmed from behind or in front {list.length === 1 ? "has" : "have"} no ball track yet. Pick one to track its ball: a few taps on the stumps, then Seamly follows it. With the phone left where it was, the next ball reuses the same pitch.</p>
@@ -21,6 +46,15 @@ function Untracked({ list, go }: { list: { id: string; name: string }[]; go: (to
         {list.slice(0, 6).map((u) => <li key={u.id}><button type="button" className="link-btn" onClick={() => go(`/a/${u.id}/track`)}>{u.name}</button></li>)}
         {list.length > 6 && <li className="faint">and {list.length - 6} more</li>}
       </ul>
+      {MODE === "browser" && (
+        <div className="row wrap smap-auto">
+          {run ? <>
+            <span role="status">Looking for the ball in delivery {run.i + 1} of {run.n}… {Math.round(run.frac * 100)}%</span>
+            <button type="button" className="btn sm ghost" onClick={() => { stop.current = true; }}>Stop</button>
+          </> : <button type="button" className="btn sm" onClick={all} title="Uses the pitch already marked on a delivery filmed from the same spot; keeps a ball only when its flight fits tightly">Track {list.length === 1 ? "it" : `all ${list.length}`} with no help</button>}
+          {said && !run && <span className="faint" role="status">{said}</span>}
+        </div>
+      )}
     </div>
   );
 }
@@ -93,7 +127,7 @@ function MapShare({ balls, s, batter, name, when }: { balls: MapBall[]; s: MapSu
   );
 }
 
-export default function SessionMap({ balls, go, untracked = [], name }: { balls: MapBall[]; go: (to: string) => void; untracked?: { id: string; name: string }[]; name?: string }) {
+export default function SessionMap({ balls, go, untracked = [], name, onChanged }: { balls: MapBall[]; go: (to: string) => void; untracked?: { id: string; name: string }[]; name?: string; onChanged?: () => void }) {
   const [day, setDay] = useState<string>("all");
   const [batter, setBatter] = useState<"right" | "left">(() => {
     try { return localStorage.getItem("seamly-batter") === "left" ? "left" : "right"; } catch { return "right"; }
@@ -110,7 +144,7 @@ export default function SessionMap({ balls, go, untracked = [], name }: { balls:
       <section className="card card-pad smap-card" aria-labelledby="smap-title">
         <div role="heading" aria-level={2} id="smap-title" className="card-title">Pitch map</div>
         <p className="faint" style={{ fontSize: 13, margin: "8px 0 0" }}>Where every ball pitched, how fast it was and whether it would have hit the stumps, once the ball is tracked.</p>
-        <Untracked list={untracked} go={go} />
+        <Untracked list={untracked} go={go} onChanged={onChanged} />
       </section>
     ) : null;
   }
@@ -283,7 +317,7 @@ export default function SessionMap({ balls, go, untracked = [], name }: { balls:
           }}><IDownload size={13} /> Save as a spreadsheet (CSV)</button>
         </details>
       )}
-      <Untracked list={untracked} go={go} />
+      <Untracked list={untracked} go={go} onChanged={onChanged} />
     </section>
   );
 }

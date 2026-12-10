@@ -249,7 +249,7 @@ const FAQS: { q: string; a: ReactNode }[] = [
   },
   {
     q: "How do I get a pitch map of a spell?",
-    a: <p>Put the phone on a stand behind the bowler's stumps with both sets of stumps in the picture, and film each ball (or the whole over in one video). Add the clips to a player, open the first and choose <b>Track the ball</b>: Seamly finds the creases, or asks for a few taps on the stumps. Each ball after that reuses the same pitch, and the player's page gathers them: where each pitched, the speeds, every ball at the stumps, the release points, and a spreadsheet or one image to share. Every figure carries its own ±.</p>,
+    a: <p>Put the phone on a stand behind the bowler's stumps with both sets of stumps in the picture, and film each ball (or the whole over in one video). Add the clips to a player, open the first and choose <b>Track the ball</b>: Seamly finds the creases, or asks for a few taps on the stumps. Each ball after that reuses the same pitch (or the player's page tracks the rest in one tap, with no help), and the page gathers them: where each pitched, the speeds, every ball at the stumps, the release points, and a spreadsheet or one image to share. Every figure carries its own ±.</p>,
   },
   {
     q: "Who is it for?",
