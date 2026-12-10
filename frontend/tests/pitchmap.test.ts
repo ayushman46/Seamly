@@ -150,3 +150,13 @@ describe("a target on the pitch map", () => {
     expect(targetHits([tb("y", 1, 0)], "yorker").hit).toBe(1);
   });
 });
+
+import { offWides } from "../src/lib/pitchmap";
+describe("off-side wides", () => {
+  const wb = (id: string, atX: number | null) => ({ id, created: 1, kmh: 120, kmhSigma: 3, length: 6, line: 0, hitting: null, swing: 0, deviation: 0, atX });
+  it("counts balls past the guideline on the batter's off side only", () => {
+    const bs = [wb("a", -1.0), wb("b", 1.0), wb("c", -0.5), wb("d", null)];
+    expect(offWides(bs, "right")).toEqual({ n: 1, of: 3, ids: ["a"] });
+    expect(offWides(bs, "left").ids).toEqual(["b"]);
+  });
+});

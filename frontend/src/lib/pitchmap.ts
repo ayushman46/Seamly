@@ -92,6 +92,16 @@ export function mapWords(s: MapSummary): string | null {
     + `the lengths are ${tight} (they vary by about ${g.length.toFixed(1)} m, the lines by ${Math.round(g.line * 100)} cm).`;
 }
 
+/** The one-day wide guideline on the off side: 43 cm inside the return crease, so 89 cm from middle stump. */
+export const WIDE_OFF = 1.32 - 0.43;
+/** Balls that passed the batter's stumps outside the off-side wide guideline (leg-side wides are the umpire's judgement
+ * of the batter's stance, and are not counted). `of` is how many balls have a place at the stumps. */
+export function offWides(balls: MapBall[], batter: "right" | "left" = "right"): { n: number; of: number; ids: string[] } {
+  const seen = balls.filter((b) => typeof b.atX === "number");
+  const wide = seen.filter((b) => (batter === "right" ? -b.atX! : b.atX!) > WIDE_OFF);
+  return { n: wide.length, of: seen.length, ids: wide.map((b) => b.id) };
+}
+
 /** A zone to aim at: a stretch of length (metres from the batter's stumps) and of line (metres, the same sign as a ball's line). */
 export type TargetKey = "channel" | "stumps" | "yorker";
 export const TARGETS: { key: TargetKey; name: string }[] = [

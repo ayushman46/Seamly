@@ -3,7 +3,7 @@ import { LENGTHS, lengthName } from "../lib/flight";
 import { STUMP_X } from "../lib/camcal";
 import { STUMP_H, STUMPS_W, BALL_R } from "../lib/flight";
 import { DATE_LOCALE } from "../lib/format";
-import { summarise, days, mapWords, lineKey, LINE_LABEL, releaseSummary, sinceLast, TARGETS, targetHits, targetZone, type TargetKey, releaseWords, mapCsv, type MapBall, type MapSummary } from "../lib/pitchmap";
+import { summarise, days, mapWords, lineKey, LINE_LABEL, releaseSummary, sinceLast, offWides, TARGETS, targetHits, targetZone, type TargetKey, releaseWords, mapCsv, type MapBall, type MapSummary } from "../lib/pitchmap";
 import { renderMapCard } from "../lib/mapCard";
 import { IAlert, IDownload, IUpload, IX } from "./Icons";
 
@@ -125,6 +125,7 @@ export default function SessionMap({ balls, go, untracked = [], name }: { balls:
   const rel = releaseSummary(shown);
   const zone = target ? targetZone(target, batter) : null, hits = target ? targetHits(shown, target, batter) : null;
   const aim = (v: string) => { setTarget(v as TargetKey | ""); try { localStorage.setItem("seamly-target", v); } catch { /* private window */ } };
+  const wides = offWides(shown, batter);
   const since = sinceLast(balls, day === "all" ? null : day);
   const hv = hover ? shown.find((b) => b.id === hover) : null;
   return (
@@ -203,6 +204,7 @@ export default function SessionMap({ balls, go, untracked = [], name }: { balls:
           {s.called > 0 && (
             <p className="smap-note"><b>{s.hitting} of {s.called}</b> would have hit the stumps{s.close > 0 ? ` (${s.close} too close to call)` : ""}.</p>
           )}
+          {wides.n > 0 && <p className="smap-note"><b>{wides.n} of {wides.of}</b> passed outside the off-side wide line (more than 89 cm from middle stump, the one-day guideline).</p>}
           {words && <p className="smap-note">{words}</p>}
           {since && <p className="smap-note"><b>{dateOf(since.day)} against {dateOf(since.before)}</b> ({since.n} balls, {since.nBefore} before): {since.text}</p>}
           {unchecked > 0 && <p className="faint smap-note">{unchecked} of these {unchecked === 1 ? "was" : "were"} tracked with no help and not checked since (dashed dots). Open one and choose "Track the ball" to check it.</p>}
