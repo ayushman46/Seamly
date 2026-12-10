@@ -166,6 +166,8 @@ export default function SessionMap({ balls, go, untracked = [], name, onChanged 
   const rel = releaseSummary(shown);
   const zone = target ? targetZone(target, batter) : null, hits = target ? targetHits(shown, target, batter) : null;
   const aim = (v: string) => { setTarget(v as TargetKey | ""); try { localStorage.setItem("seamly-target", v); } catch { /* private window */ } };
+  // (a ball kept with nobody looking opens in the tracker, to be checked)
+  const open = (b: MapBall) => (b.unchecked ? `/a/${b.id}/track` : `/a/${b.id}`);
   const wides = offWides(shown, batter);
   const since = sinceLast(balls, day === "all" ? null : day);
   const hv = hover ? shown.find((b) => b.id === hover) : null;
@@ -202,7 +204,7 @@ export default function SessionMap({ balls, go, untracked = [], name, onChanged 
                 className={`dot ${b.hitting === "hitting" ? "hitting" : ""} ${b.unchecked ? "unchecked" : ""}`} tabIndex={0} role="link"
                 aria-label={`${b.name ?? "Delivery"}: ${Math.round(b.kmh)} km/h, pitched ${b.length!.toFixed(1)} metres from the stumps`}
                 onMouseEnter={() => setHover(b.id)} onMouseLeave={() => setHover(null)} onFocus={() => setHover(b.id)} onBlur={() => setHover(null)}
-                onClick={() => go(`/a/${b.id}`)} onKeyDown={(e) => { if (e.key === "Enter") go(`/a/${b.id}`); }} />
+                onClick={() => go(open(b))} onKeyDown={(e) => { if (e.key === "Enter") go(open(b)); }} />
             ))}
             <text x={4} y={9} className="cap">batter's stumps · width ×{WX}</text>
             <text x={4} y={H - 4} className="cap">towards the bowler</text>
@@ -248,7 +250,7 @@ export default function SessionMap({ balls, go, untracked = [], name, onChanged 
           {wides.n > 0 && <p className="smap-note"><b>{wides.n} of {wides.of}</b> passed outside the off-side wide line (more than 89 cm from middle stump, the one-day guideline).</p>}
           {words && <p className="smap-note">{words}</p>}
           {since && <p className="smap-note"><b>{dateOf(since.day)} against {dateOf(since.before)}</b> ({since.n} balls, {since.nBefore} before): {since.text}</p>}
-          {unchecked > 0 && <p className="faint smap-note">{unchecked} of these {unchecked === 1 ? "was" : "were"} tracked with no help and not checked since (dashed dots). Open one and choose "Track the ball" to check it.</p>}
+          {unchecked > 0 && <p className="faint smap-note">{unchecked} of these {unchecked === 1 ? "was" : "were"} tracked with no help and not checked since (dashed dots). Pick one to open it in the tracker: if the marks sit on the ball, keep it.</p>}
           {s.pitched < 3 && <p className="faint smap-note">Track the ball on {3 - s.pitched} more {3 - s.pitched === 1 ? "delivery" : "deliveries"} to see how tightly they are grouped.</p>}
         </div>
       </div>
@@ -266,7 +268,7 @@ export default function SessionMap({ balls, go, untracked = [], name, onChanged 
                 {atStumps.map((b) => (
                   <circle key={b.id} cx={BX(b.atX!)} cy={BY(b.height!)} r={hover === b.id ? BALL_R * k + 1.6 : BALL_R * k}
                     className={`ball ${b.hitting ?? "missing"}`} opacity={hover && hover !== b.id ? 0.45 : 0.95}
-                    onMouseEnter={() => setHover(b.id)} onMouseLeave={() => setHover(null)} onClick={() => go(`/a/${b.id}`)} />
+                    onMouseEnter={() => setHover(b.id)} onMouseLeave={() => setHover(null)} onClick={() => go(open(b))} />
                 ))}
                 <text x={4} y={10} className="cap">at the stumps · from the bowler's end</text>
                 <text x={4} y={BH - 5} className="cap">{batter === "right" ? "off side" : "leg side"}</text>
@@ -285,7 +287,7 @@ export default function SessionMap({ balls, go, untracked = [], name, onChanged 
                 {[-STUMP_X, 0, STUMP_X].map((sx) => <rect key={sx} x={RX(sx) - 0.019 * k} y={RY(STUMP_H)} width={0.038 * k} height={STUMP_H * k} rx={1} className="stump" />)}
                 {shown.filter((b) => b.release).map((b) => (
                   <circle key={b.id} cx={RX(b.release![0])} cy={RY(b.release![1])} r={hover === b.id ? 4.4 : 3.2} className="rel" opacity={hover && hover !== b.id ? 0.45 : 0.95}
-                    onMouseEnter={() => setHover(b.id)} onMouseLeave={() => setHover(null)} onClick={() => go(`/a/${b.id}`)} />
+                    onMouseEnter={() => setHover(b.id)} onMouseLeave={() => setHover(null)} onClick={() => go(open(b))} />
                 ))}
                 <text x={4} y={10} className="cap">release points · from behind the bowler</text>
               </svg>
@@ -304,7 +306,7 @@ export default function SessionMap({ balls, go, untracked = [], name, onChanged 
                 {shown.map((b, i) => (
                   <tr key={b.id} className={hover === b.id ? "on" : ""} onMouseEnter={() => setHover(b.id)} onMouseLeave={() => setHover(null)}>
                     <td>{i + 1}</td>
-                    <td><button type="button" className="link-btn" onClick={() => go(`/a/${b.id}`)}>{b.name ?? "Delivery"}</button>{b.unchecked ? <span className="faint"> · not checked</span> : null}</td>
+                    <td><button type="button" className="link-btn" onClick={() => go(open(b))}>{b.name ?? "Delivery"}</button>{b.unchecked ? <span className="faint"> · not checked</span> : null}</td>
                     <td>{Math.round(b.kmh)} <span className="faint">± {Math.max(1, Math.round(b.kmhSigma))} km/h</span></td>
                     <td>{b.length !== null ? <>{lengthName(b.length)} <span className="faint">{b.length.toFixed(1)} m</span></> : <span className="faint">not seen</span>}</td>
                     <td>{b.line !== null ? LINE_LABEL[lineKey(b.line, batter)] : <span className="faint">not seen</span>}</td>
