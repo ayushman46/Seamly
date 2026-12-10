@@ -7,6 +7,7 @@ import { LogoMark } from "./Brand";
 import { AGE_LABEL, drillsForAge } from "../lib/player";
 import { DISCLAIMER } from "./Landing";
 import type { Runup } from "../lib/runup";
+import { ballRows } from "../lib/reportBall";
 
 export default function ReportPage({ id, go }: { id: string; go: (to: string) => void }) {
   const [data, setData] = useState<{ meta: AnalysisMeta; result: AnalysisResult } | null>(null);
@@ -57,6 +58,12 @@ export default function ReportPage({ id, go }: { id: string; go: (to: string) =>
           </div>
         </div>
         <div className="rp-scores">
+          {!meta.pace && meta.track && (
+            <div className="rp-score rp-pace" title="Release speed from the tracked flight of the ball">
+              <b>{Math.round(meta.track.kmh)}</b>
+              <span>km/h ball speed ± {meta.track.kmhSigma.toFixed(1)}</span>
+            </div>
+          )}
           {meta.pace && (
             <div className="rp-score rp-pace" title="Estimated release speed from the marked frames">
               <b>{Math.round(meta.pace.kmh)}</b>
@@ -126,6 +133,19 @@ export default function ReportPage({ id, go }: { id: string; go: (to: string) =>
           </p>
         )}
       </section>
+
+      {(() => {
+        const rows = ballRows(meta.track, meta.onpitch);
+        return rows.length > 0 && (
+          <section>
+                        <div className="table-scroll"><table className="rp-table">
+              <thead><tr><th>Measured</th><th>Value</th><th>How</th></tr></thead>
+              <tbody>{rows.map((x) => <tr key={x.label}><td>{x.label}</td><td>{x.value}</td><td className="rp-ref">{x.note}</td></tr>)}</tbody>
+            </table></div>
+            <p className="rp-note">Each ± is the measurement's own stated doubt. Estimates from one phone camera, not a radar or a ball-tracking system.</p>
+          </section>
+        );
+      })()}
 
       {ins?.back_health && (
         <section>
