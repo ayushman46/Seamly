@@ -1170,14 +1170,16 @@ Nothing in how a ball is measured changed; what changed is how much has to be ma
 
 Once one delivery has its pitch marked, the pitch map offers to track the others filmed from the same spot in one
 tap. Each uses that delivery's camera (the same video; or the same bowler, session, picture shape and view, with the
-marks sitting within 4 px of their camera), is skipped when the clip itself is in doubt, starts from its own
+marks sitting within 4 px of their camera; or, with none to borrow, the pitch found in the clip itself when both
+wickets were found), is skipped when the clip itself is in doubt, starts from its own
 release (the one measured on the pitch when the clip has it), and is kept only under the rule of the first automatic
 track: six sightings or more, a fit within 2.5 px (more on a larger picture), 55 to 165 km/h, and a stated doubt under
 15% of the speed. Anything else is left for taps. What is kept is marked unchecked (dashed on the map) until someone
 opens it.
 
 One check with a known answer: a second delivery made from the rendered test ball's own video, tracked with no help,
-gave 132.6 ± 3.9 km/h, 6.84 m and 21 cm outside off; the same ball marked and checked by hand gives 130.9 ± 3.9 km/h,
+gave 132.6 ± 3.9 km/h, 6.84 m and 21 cm outside off (133.3 ± 4.1 km/h with no pitch marked anywhere and no release
+measured on the pitch); the same ball marked and checked by hand gives 130.9 ± 3.9 km/h,
 6.85 m and 21 cm. The two differ only in the frame the pitch is tied to, and agree within their stated doubt.
 Not tested: real spells of several balls from one fixed phone (none with a known speed is at hand), and a phone that
 is nudged between balls, which this cannot notice on its own; the lines drawn over the frame in the tracker show it.

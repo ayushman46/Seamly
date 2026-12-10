@@ -33,7 +33,7 @@ function useTrackRest(list: { id: string; name: string }[], onChanged?: () => vo
         if (r.ok) got++; else if (r.why === "no-camera") noCam++;
         if (r.ok || r.why !== "stopped") tried++;
       }
-      setSaid(tried === 0 ? null : got === 0 && noCam === tried ? "None of these has a delivery of the same bowler with its pitch marked from the same spot yet: track one by hand first, then try again."
+      setSaid(tried === 0 ? null : got === 0 && noCam === tried ? "The pitch could not be found with no help in any of these, and none has a delivery of the same bowler with its pitch marked from the same spot: track one by hand first, then try again."
         : `${got} of ${tried} tracked${got > 0 ? " (dashed dots on the map until you have checked them)" : ""}.${tried - got > 0 ? ` The other ${tried - got} need${tried - got === 1 ? "s" : ""} your taps: pick ${tried - got === 1 ? "it" : "one"} below.` : ""}`);
     } catch (e) { setSaid((e as Error).message); }
     setRun(null);
