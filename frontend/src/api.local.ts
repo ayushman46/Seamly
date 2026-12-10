@@ -470,7 +470,8 @@ function cleanTrack(t: unknown): TrackRecord | null {
     hitting: r.hitting === "hitting" || r.hitting === "missing" || r.hitting === "close" ? r.hitting : null, rmsPx: Number(r.rmsPx) || 0,
     measured: Array.isArray(r.measured) && (r.measured.length === 4 || r.measured.length === 5) && r.measured.every((v) => typeof v === "number" && Number.isFinite(v)) ? r.measured.slice() : null,
     release: Number.isInteger(r.release) ? r.release : null, releaseSigma: typeof r.releaseSigma === "number" && r.releaseSigma > 0 ? r.releaseSigma : null,
-    releaseP: Array.isArray(r.releaseP) && r.releaseP.length === 3 && r.releaseP.every((v) => typeof v === "number" && Number.isFinite(v)) ? r.releaseP.slice() : null,
+    // (left out when the file has none, so it is worked out once from the kept sightings: progress())
+    ...(Array.isArray(r.releaseP) && r.releaseP.length === 3 && r.releaseP.every((v) => typeof v === "number" && Number.isFinite(v)) ? { releaseP: r.releaseP.slice() } : r.releaseP === null ? { releaseP: null } : {}),
     ...(r.unchecked === true ? { unchecked: true } : {}),
   };
 }
@@ -1041,10 +1042,11 @@ export const api = {
       for (const m of old) {
         let atX: number | null = null, releaseP: number[] | null = null;
         try {
-          const r = await loadResult(m.id), fr = r ? T.fromRecord(m.track!, r) : null;
+          // (read straight from the store: loadResult would keep every old result and its mesh in memory)
+          const r = results.get(m.id) ?? await db.get<AnalysisResult>("result", m.id), fr = r ? T.fromRecord(m.track!, r) : null;
           atX = fr?.tracked.stumps ? Math.round(fr.tracked.stumps.x.value * 100) / 100 : null;
           releaseP = fr ? fr.tracked.release.p.map((v) => Math.round(v * 1000) / 1000) : null;
-        } catch { /* stays unknown */ }
+        } catch { continue; /* tried again next time */ }
         const cur = metas.get(m.id);
         if (!cur?.track) continue;
         const next = { ...cur, track: { ...cur.track, atX: cur.track.atX !== undefined ? cur.track.atX : atX, releaseP: cur.track.releaseP !== undefined ? cur.track.releaseP : releaseP } } as Meta;

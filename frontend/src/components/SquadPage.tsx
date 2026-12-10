@@ -4,6 +4,7 @@ import type { AnalysisMeta, Player, PlayerProgress } from "../types";
 import { AGE_LABEL, STYLE_LABEL } from "../lib/player";
 import { isoDate, workload } from "../lib/bowlingLog";
 import { DATE_LOCALE } from "../lib/format";
+import { summarise } from "../lib/pitchmap";
 import { IBack, IDownload, IUsers } from "./Icons";
 import Header from "./Header";
 import { usePageTitle } from "../lib/title";
@@ -25,9 +26,12 @@ interface Row {
   ratio: number | null;          // acute:chronic workload
   zone: string | null;
   checks: { legal: number; no_ball: number; close: number };
+  tracked: number;               // balls whose flight was tracked
+  good: number | null;           // % of those that pitched on a good length (three pitched balls or more)
+  avg: number | null;            // average tracked speed, km/h
 }
 
-type SortKey = "name" | "clips" | "last" | "score" | "speed" | "knee" | "trunk" | "height" | "back" | "week" | "ratio" | "noballs";
+type SortKey = "name" | "clips" | "last" | "score" | "speed" | "knee" | "trunk" | "height" | "back" | "week" | "ratio" | "noballs" | "tracked" | "good";
 const BACK_ORDER: Record<Back, number> = { flag: 3, watch: 2, ok: 1, unknown: 0 };
 const BACK_TEXT: Record<Back, string> = { ok: "No red flags", watch: "Watch", flag: "Flag", unknown: "Not checked" };
 const DOT: Record<string, string> = { good: "ok", watch: "watch", risk: "flag" };
@@ -81,12 +85,14 @@ export default function SquadPage({ go }: { go: (to: string) => void }) {
         const speeds = prog.pace ?? [];
         const checks = { legal: 0, no_ball: 0, close: 0 };
         for (const m of mine) if (m.crease) checks[m.crease.verdict]++;
+        const map = summarise(prog.balls ?? []);
         out.push({
           player: pl, clips: prog.stats.count, last: prog.stats.last, score: prog.stats.latest_score,
           speed: speeds.length ? Math.max(...speeds.map((x) => x.kmh)) : null, speeds: speeds.length,
           knee: latest(prog, "front_knee_br"), trunk: fwd ?? lat, trunkKey: fwd ? "trunk_forward_br" : lat ? "trunk_lateral_br" : null,
           height: latest(prog, "release_height_pct"), back,
           week: pl.log?.length ? ballsLast7(pl.log) : null, ratio: wl?.ratio ?? null, zone: wl?.zone ?? null, checks,
+          tracked: map?.balls ?? 0, good: map && map.pitched >= 3 ? map.bands.find((b) => b.name === "Good length")?.pct ?? null : null, avg: map ? map.kmh.mean : null,
         });
       }
       if (live) setRows(out);
@@ -110,6 +116,8 @@ export default function SquadPage({ go }: { go: (to: string) => void }) {
         case "week": return r.week;
         case "ratio": return r.ratio;
         case "noballs": return r.checks.no_ball;
+        case "tracked": return r.tracked || null;
+        case "good": return r.good;
       }
     };
     // rows without a value go last whichever way the column is sorted
@@ -143,12 +151,12 @@ export default function SquadPage({ go }: { go: (to: string) => void }) {
     };
     const lines = [["player", "age_group", "style", "arm", "height_cm", "deliveries", "last_filmed", "latest_score", "best_ball_speed_kmh",
       "speeds_measured", "front_knee_release_deg", "trunk_metric", "trunk_deg", "release_height_pct", "back_health", "balls_last_7_days",
-      "workload_ratio", "noball_checks_legal", "noball_checks_noball", "noball_checks_close"].join(",")];
+      "workload_ratio", "noball_checks_legal", "noball_checks_noball", "noball_checks_close", "balls_tracked", "tracked_avg_kmh", "good_length_pct"].join(",")];
     for (const r of sorted) {
       lines.push([r.player.name, r.player.age_group, r.player.style, r.player.arm, r.player.height_cm, r.clips, r.last ? isoDate(new Date(r.last * 1000)) : "",
         r.score, r.speed !== null ? Math.round(r.speed) : "", r.speeds, r.knee ? Math.round(r.knee.value) : "", r.trunkKey ?? "",
         r.trunk ? Math.round(r.trunk.value) : "", r.height ? Math.round(r.height.value) : "", r.back, r.week, r.ratio,
-        r.checks.legal, r.checks.no_ball, r.checks.close].map(q).join(","));
+        r.checks.legal, r.checks.no_ball, r.checks.close, r.tracked, r.avg !== null ? Math.round(r.avg) : "", r.good ?? ""].map(q).join(","));
     }
     const url = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/csv" }));
     const a = document.createElement("a");
@@ -195,6 +203,8 @@ export default function SquadPage({ go }: { go: (to: string) => void }) {
                     {head("week", "Balls, last 7 days", "From the bowling log")}
                     {head("ratio", "Workload", "Acute:chronic ratio from the bowling log (0.8–1.3 is the usual safe range)")}
                     {head("noballs", "No-ball checks", "Front-foot checks made on clips")}
+                    {head("tracked", "Balls tracked", "Deliveries whose flight was tracked, and their average speed")}
+                    {head("good", "On a good length", "Share of the tracked balls that pitched 6 to 8 m from the batter's stumps (three balls or more)")}
                   </tr>
                 </thead>
                 <tbody>
@@ -218,6 +228,8 @@ export default function SquadPage({ go }: { go: (to: string) => void }) {
                         ? <>{r.checks.no_ball > 0 ? <b className="sq-nb">{r.checks.no_ball} no-ball{r.checks.no_ball > 1 ? "s" : ""}</b> : "0 no-balls"}
                           <span className="faint"> of {r.checks.legal + r.checks.no_ball + r.checks.close}{r.checks.close ? ` (${r.checks.close} too close to call)` : ""}</span></>
                         : <span className="faint">–</span>}</td>
+                      <td>{r.tracked ? <>{r.tracked}{r.avg !== null ? <span className="faint"> · {Math.round(r.avg)} km/h avg</span> : null}</> : <span className="faint">–</span>}</td>
+                      <td>{r.good !== null ? `${r.good}%` : <span className="faint">–</span>}</td>
                     </tr>
                   ))}
                 </tbody>

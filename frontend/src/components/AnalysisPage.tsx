@@ -327,12 +327,6 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
   const [face, setFace] = useState(false); // the delivery from the batter's end, over the page
   const faceBtn = useRef<HTMLButtonElement>(null);
   const [track, setTrack] = useState(false); // tracking the real ball, over the page
-  const openedTrack = useRef(false);
-  useEffect(() => {
-    if (!openTrack || openedTrack.current) return;
-    openedTrack.current = true;
-    if (result.events.br && api.hasVideo(id) && result.view.view !== "side_on") setTrack(true);
-  }, [openTrack, result, id]);
   const trackBtn = useRef<HTMLButtonElement>(null);
   const [pitch, setPitch] = useState<null | "marks" | "view">(null);   // measuring on the pitch: marking it, then the 3D view
   const pitchBtn = useRef<HTMLButtonElement>(null);
@@ -341,6 +335,13 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
   // mark. "none": it was looked for and nothing of known size was found at both ends (a net with no stumps, say).
   const [autoPitch, setAutoPitch] = useState<"idle" | "running" | "none">("idle");
   const blocked = doubts.some((c) => c.level === "block");
+  const openedTrack = useRef(false);
+  useEffect(() => {
+    if (!openTrack || openedTrack.current) return;
+    openedTrack.current = true;
+    // (as the button: not on a clip the page will not vouch for)
+    if (result.events.br && api.hasVideo(id) && result.view.view !== "side_on" && !blocked) setTrack(true);
+  }, [openTrack, result, id, blocked]);
   const metaNow = useRef(meta);
   metaNow.current = meta;
   useEffect(() => {
@@ -882,7 +883,7 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
         <Suspense fallback={null}>
           <BallTracker id={id} result={result} meta={meta} name={meta.name ?? "delivery"} onMeta={setMeta} flash={flash}
             onFace={() => { setTrack(false); setFace(true); }} onNext={(n) => go(`/a/${n}/track`)}
-            onClose={() => { setTrack(false); requestAnimationFrame(() => trackBtn.current?.focus({ preventScroll: true })); }} />
+            onClose={() => { setTrack(false); if (openTrack) go(`/a/${id}`); requestAnimationFrame(() => trackBtn.current?.focus({ preventScroll: true })); }} />
         </Suspense>
       )}
       {pitch === "marks" && result && meta && (

@@ -114,13 +114,14 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
     api.list().then((all) => { if (live) { setPrev(sameCamera(all, { id, created: meta.created, w: src.w, h: src.h, source_id: meta.source_id })); setNext(nextUntracked(all, { id, created: meta.created, player_id: meta.player_id })); } }).catch(() => undefined);
     return () => { live = false; };
   }, [src, id, meta.created, meta.player_id, meta.source_id, onPitch]);
-  const takePrev = () => {
-    if (!prev || !src) return;
+  const takePrev = (): boolean => {
+    if (!prev || !src) return false;
     const ms = marksFor(prev, src.w), c0 = solveCamera(ms, src.w, src.h);
-    if (!isCamera(c0)) { flash("That delivery's pitch marks do not make a camera for this clip.", true); return; }
+    if (!isCamera(c0)) { flash("That delivery's pitch marks do not make a camera for this clip.", true); return false; }
     const ne = cameraEnd(c0);
     setNearEnd(ne); setPm(ms.map((m) => fromWorld(m, ne))); setMarkFrame(frame); setTarget(TARGETS.length); setFoundBy("prev"); setTaps([]); setTapsFailed(false);
     setPitchMode("taps"); setSc(null); setSightings([]); setTracked(null);
+    return true;
   };
   const canView = result.view.view !== "side_on";
 
@@ -312,8 +313,7 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
   useEffect(() => {
     if (tookPrev.current || !prev?.sameVideo || looking || pitchMode !== "taps" || pm.length || taps.length || meta.track) return;
     tookPrev.current = true;
-    takePrev();
-    goOn.current = true;   // and straight on to the ball, as when the pitch is found with no help
+    if (takePrev()) goOn.current = true;   // and straight on to the ball, as when the pitch is found with no help
   });
   // marks from the pitch finder, as if they had been tapped
   const adopt = (ms: Mark[], f: number, by: "auto" | "taps") => {
@@ -393,7 +393,7 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
       // them alone (lib/camcal.ts), and the stump's own height is the ruler for every height.
       if (pm.length || looking) return;
       const q4 = [...taps, p].slice(-4);
-      setTaps(q4);
+      setTaps(q4); setTapsFailed(false);
       if (q4.length < 4) return;
       let best: [Pt, Pt, Pt, Pt] | null = null, cost = Infinity;
       for (const [a, b, c, d] of [[0, 1, 2, 3], [0, 2, 1, 3], [0, 3, 1, 2]]) {
@@ -536,6 +536,7 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
     try { onMeta(await api.patch(id, { track: null })); } catch (e) { flash((e as Error).message, true); return; }
     setPm([]); setTarget(0); setSc(null); setSightings([]); setUpright(null); setTracked(null); setStep("marks"); setDirty(false);
     setPitchMode("taps"); setFoundBy(null); setTaps([]);
+    tookPrev.current = true; goOn.current = false;   // starting over by hand: nothing is taken or looked for unasked
     setFrame(hints?.releaseFrame ?? frame);
   };
 
@@ -620,7 +621,7 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
                       <>
                         <p className="trk-lead"><ICheck size={14} /> <b>{onPitch || (four && foundBy === "taps") ? `Camera worked out from the stumps${pm.length > 4 ? " and the creases" : ""}.` : foundBy === "prev" ? `Pitch taken from ${prev?.name ?? "the last delivery"}${prev?.sameVideo ? ", cut from the same video" : ""}.` : `Pitch found ${foundBy === "auto" ? "on its own" : "around your two taps"}.`}</b> The blue lines are the pitch as the camera sees it: they should sit on the creases{onPitch || four ? " and stand on the stumps" : ""} at both ends.{foundBy === "prev" ? " If they are off, the phone has moved since: tap the stumps again." : ""}{!onPitch && four && foundBy === "taps" && pm.length === 4 ? " Two stumps fix the camera less firmly than painted creases do: each figure's ± says by how much." : ""}</p>
                         <div className="trk-row">
-                          <button type="button" className="btn sm" onClick={() => { setPm([]); setTarget(0); setFoundBy(null); setTaps([]); setPitchMode("taps"); }}>Not right: tap the stumps again</button>
+                          <button type="button" className="btn sm" onClick={() => { tookPrev.current = true; goOn.current = false; setPm([]); setTarget(0); setFoundBy(null); setTaps([]); setPitchMode("taps"); }}>Not right: tap the stumps again</button>
                           <button type="button" className="btn sm ghost" onClick={() => setPitchMode("hand")}>Adjust the corners by hand</button>
                         </div>
                       </>
@@ -642,7 +643,7 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
                             <span>The blue lines are the pitch as this camera sees it: they should sit on the creases and stumps.{!usable && worstMark ? ` Furthest out: ${worstMark.label.toLowerCase()} (${worstMark.err.toFixed(0)} px). Tap it in the diagram and mark it again.` : ""}</span>
                           </div>
                         )}
-                        <div className="trk-row"><button type="button" className="btn sm ghost" onClick={() => { setPm([]); setTarget(0); setFoundBy(null); setTaps([]); setPitchMode("taps"); }}>Start again with two taps on the stumps</button></div>
+                        <div className="trk-row"><button type="button" className="btn sm ghost" onClick={() => { tookPrev.current = true; goOn.current = false; setPm([]); setTarget(0); setFoundBy(null); setTaps([]); setPitchMode("taps"); }}>Start again with two taps on the stumps</button></div>
                       </>
                     )}
                   {pitchMode !== "hand" && camera && (
