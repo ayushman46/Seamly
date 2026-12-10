@@ -138,7 +138,8 @@ export default function ReportPage({ id, go }: { id: string; go: (to: string) =>
         const rows = ballRows(meta.track, meta.onpitch);
         return rows.length > 0 && (
           <section>
-                        <div className="table-scroll"><table className="rp-table">
+            <h2>The ball and the pitch</h2>
+            <div className="table-scroll"><table className="rp-table rp-ball">
               <thead><tr><th>Measured</th><th>Value</th><th>How</th></tr></thead>
               <tbody>{rows.map((x) => <tr key={x.label}><td>{x.label}</td><td>{x.value}</td><td className="rp-ref">{x.note}</td></tr>)}</tbody>
             </table></div>
