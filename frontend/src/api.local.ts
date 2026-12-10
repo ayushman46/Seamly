@@ -693,6 +693,9 @@ export const api = {
     return { meta: pub(m) };
   },
   status: async (id: string) => { await loadAll(); await refresh(id); return pub(requireMeta(id)); },
+  /** Let go of an analysis's result and mesh held in memory (it is read from the store again when next opened): for
+   * work that goes through many analyses in a row. */
+  unload: (id: string) => { results.delete(id); meshBufs.delete(id); },
   remove: (id: string) => serial(id, async () => {
     await loadAll();
     await refresh(id);

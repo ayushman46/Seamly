@@ -42,5 +42,5 @@ export async function trackUnaided(id: string, list: AnalysisMeta[], onProgress?
     const moved = a.hints.releaseFrame !== hints.releaseFrame;
     await api.patch(id, { track: { ...T.recordOf(cam, markFrame, marks, null, a.sightings, sc.shifts, tr, a.hints), measured: ms, release: moved ? a.hints.releaseFrame : null, releaseSigma: moved ? 1.5 : null, unchecked: true } });
     return { ok: true, kmh: tr.release.kmh.value };
-  } finally { fs.close(); }
+  } finally { fs.close(); (api as { unload?: (id: string) => void }).unload?.(id); }
 }
