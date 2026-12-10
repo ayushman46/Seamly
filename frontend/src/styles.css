@@ -893,7 +893,7 @@ html:has(.report), body:has(.report), body:has(.report) #root { background: #e7e
 
   .an-actions { width: 100%; }
   .an-actions select.input { flex: 1 1 100%; width: auto; }
-  .an-actions > .btn, .an-actions > .rel { flex: 1 1 0; min-width: 0; }
+  .an-actions > .btn, .an-actions > .rel { flex: 1 1 auto; min-width: 0; white-space: nowrap; }   /* (each as wide as its words, wrapping onto more rows: eight do not fit one) */
   .an-actions > .rel > .btn { width: 100%; }
   .player-stage { border-radius: var(--r-lg) var(--r-lg) 0 0; }
   .controls { padding: 10px; }

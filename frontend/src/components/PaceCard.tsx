@@ -186,10 +186,16 @@ export default function PaceCard({ id, result, meta, frame, onSeek, onMeta, flas
         </div>
       ) : !measuring ? (
         <div>
+          {meta.track && (
+            <p style={{ margin: "0 0 10px", fontSize: 14 }}>
+              <b>{Math.round(meta.track.kmh)} km/h</b> out of the hand <span className="faint">± {meta.track.kmhSigma.toFixed(1)}, from the tracked flight of the ball{meta.track.unchecked ? " (tracked with no help, not checked yet)" : ""}.</span>{" "}
+              <span className="muted">Timing it over the pitch below is a second, simpler measure of the same ball.</span>
+            </p>
+          )}
           <p className="muted" style={{ margin: "0 0 10px", fontSize: 13 }}>
             Ball speed from this clip, timed over the pitch. It needs the ball reaching the batter in the picture: film from behind the
             bowler's stumps, in slow motion if you can.
-            {example ? " The examples don't show the ball arriving, so any speed measured on them is only a demonstration." : sideOn && " Side-on clips rarely show it."}
+            {example && !meta.track ? " The examples don't show the ball arriving, so any speed measured on them is only a demonstration." : example ? "" : sideOn && " Side-on clips rarely show it."}
             {room < 0.42 && ` This clip's analysed part ends ${room.toFixed(2)} s after the release, before most balls arrive.`}
           </p>
           <div className="row" style={{ gap: 10 }}>
