@@ -6,7 +6,7 @@ import type { AnalysisMeta } from "../types";
 import { FrameSource } from "../engine/video";
 import { isCamera, solveCamera, solveCameraPoints, worldOf, type Camera, type CameraProblem, type Mark } from "./camcal";
 import { marksFor, sameCamera, type CamSource } from "./samecam";
-import { grayOf, motion, type Gray } from "./ballfind";
+import { grayOf, motion, type Gray, type Shift } from "./ballfind";
 import { concerns } from "./sanity";
 import * as T from "./tracker";
 
@@ -18,12 +18,24 @@ export function keepable(tr: { used: number; rmsPx: number; release: { kmh: { va
   return tr.used >= 6 && tr.rmsPx <= Math.max(2.5, w / 600) && kmh >= 55 && kmh <= 165 && tr.release.kmh.sigma <= 0.15 * kmh;
 }
 
+/** Has no point of a w×h picture moved by more than a restored pitch may sit off its camera, under this shift? */
+export function linedUp(m: Shift, usual: Shift, w: number, h: number): boolean {
+  if (!(usual.matched > 0 && m.matched >= 0.5 * usual.matched)) return false;
+  const lim = Math.max(3, w / 300);
+  for (const [x, y] of [[0, 0], [w, 0], [0, h], [w, h], [w / 2, h / 2]]) if (!(Math.hypot((m.s - 1) * x + m.dx, (m.s - 1) * y + m.dy) <= lim)) return false;
+  return true;
+}
+
 /** The middle difference between two pictures where `ref` has its strongest edges (people moving about do not sway a middle value). */
-function edgeDiff(ref: Gray, other: Gray): number {
+export function edgeDiff(ref: Gray, other: Gray): number {
   const { w, h, d } = ref, g: number[] = [], at: number[] = [];
   for (let y = 2; y < h - 2; y += 2) for (let x = 2; x < w - 2; x += 2) { const o = y * w + x; g.push(Math.abs(d[o + 1] - d[o - 1]) + Math.abs(d[o + w] - d[o - w])); at.push(o); }
   const cut = [...g].sort((a, b) => a - b)[Math.floor(g.length * 0.9)] ?? 0, diffs: number[] = [];
-  for (let i = 0; i < g.length; i++) if (g[i] >= cut) diffs.push(Math.abs(d[at[i]] - other.d[at[i]]));
+  for (let i = 0; i < g.length; i++) if (g[i] >= cut) {
+    // both sides of the edge: an edge that has moved changes the picture on one side of where it was
+    const o = at[i], e = other.d;
+    diffs.push(Math.max(Math.abs(d[o] - e[o]), Math.abs(d[o - 1] - e[o - 1]), Math.abs(d[o + 1] - e[o + 1]), Math.abs(d[o - w] - e[o - w]), Math.abs(d[o + w] - e[o + w])));
+  }
   diffs.sort((a, b) => a - b);
   return diffs.length ? diffs[diffs.length >> 1] : Infinity;
 }
@@ -42,10 +54,8 @@ async function sameSpot(from: CamSource, reader: { w: number; h: number; get: (f
       const mine = grayOf(await reader.get(frame), w, h), near = grayOf(await reader.get(Math.max(0, Math.min(frameCount - 1, frame >= 4 ? frame - 4 : frame + 4))), w, h);
       // how well two frames of this clip itself match is the yardstick
       const usual = motion(near, mine), m = motion(theirs, mine);
-      if (!(usual.matched > 0 && m.matched >= 0.5 * usual.matched)) return false;
       // no point of the picture may have moved by more than a restored pitch is allowed to sit off its camera
-      const lim = Math.max(3, w / 300);
-      for (const [x, y] of [[0, 0], [w, 0], [0, h], [w, h], [w / 2, h / 2]]) if (!(Math.hypot((m.s - 1) * x + m.dx, (m.s - 1) * y + m.dy) <= lim)) return false;
+      if (!linedUp(m, usual, w, h)) return false;
       // and the pictures themselves must agree where the edges are (a camera moved by more than the matcher can follow
       // can come back as "not moved"): about as well as two frames of this clip do, with room for the light changing
       let mean = 0; for (let i = 0; i < mine.d.length; i += 16) mean += mine.d[i]; mean /= Math.ceil(mine.d.length / 16);
