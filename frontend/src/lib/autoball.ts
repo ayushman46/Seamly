@@ -6,7 +6,7 @@ import type { AnalysisMeta } from "../types";
 import { FrameSource } from "../engine/video";
 import { isCamera, solveCamera, solveCameraPoints, worldOf, type Camera, type CameraProblem, type Mark } from "./camcal";
 import { marksFor, sameCamera, type CamSource } from "./samecam";
-import { grayOf, motion } from "./ballfind";
+import { grayOf, motion, type Gray } from "./ballfind";
 import { concerns } from "./sanity";
 import * as T from "./tracker";
 
@@ -18,21 +18,40 @@ export function keepable(tr: { used: number; rmsPx: number; release: { kmh: { va
   return tr.used >= 6 && tr.rmsPx <= Math.max(2.5, w / 600) && kmh >= 55 && kmh <= 165 && tr.release.kmh.sigma <= 0.15 * kmh;
 }
 
+/** The middle difference between two pictures where `ref` has its strongest edges (people moving about do not sway a middle value). */
+function edgeDiff(ref: Gray, other: Gray): number {
+  const { w, h, d } = ref, g: number[] = [], at: number[] = [];
+  for (let y = 2; y < h - 2; y += 2) for (let x = 2; x < w - 2; x += 2) { const o = y * w + x; g.push(Math.abs(d[o + 1] - d[o - 1]) + Math.abs(d[o + w] - d[o - w])); at.push(o); }
+  const cut = [...g].sort((a, b) => a - b)[Math.floor(g.length * 0.9)] ?? 0, diffs: number[] = [];
+  for (let i = 0; i < g.length; i++) if (g[i] >= cut) diffs.push(Math.abs(d[at[i]] - other.d[at[i]]));
+  diffs.sort((a, b) => a - b);
+  return diffs.length ? diffs[diffs.length >> 1] : Infinity;
+}
+
 /** Does the lender's picture, at the frame its pitch was marked on, line up with this clip's? */
 async function sameSpot(from: CamSource, reader: { w: number; h: number; get: (f: number) => Promise<Uint8ClampedArray> }, frame: number, frameCount: number): Promise<boolean> {
-  const lender = await (api as unknown as { forTracking: (id: string) => Promise<Light> }).forTracking(from.id).catch(() => null);
-  if (!lender) return false;
-  const { w, h } = reader, lf = await FrameSource.open(lender.video, 1e9);
   try {
-    const c = document.createElement("canvas"); c.width = w; c.height = h;
-    const g = c.getContext("2d", { willReadFrequently: true })!;
-    await lf.seek(Math.max(0, Math.min(lf.info.frameCount - 1, from.markFrame))); g.drawImage(lf.video, 0, 0, w, h);
-    const theirs = grayOf(g.getImageData(0, 0, w, h).data, w, h);
-    const mine = grayOf(await reader.get(frame), w, h), near = grayOf(await reader.get(Math.max(0, Math.min(frameCount - 1, frame >= 4 ? frame - 4 : frame + 4))), w, h);
-    // how well two frames of this clip itself match is the yardstick
-    const usual = motion(near, mine), m = motion(theirs, mine);
-    return m.matched >= 0.5 * usual.matched && usual.matched > 0 && Math.abs(m.s - 1) < 0.01 && Math.hypot(m.dx, m.dy) <= Math.max(3, w / 300);
-  } finally { lf.close(); }
+    const lender = await (api as unknown as { forTracking: (id: string) => Promise<Light> }).forTracking(from.id);
+    if (!lender) return false;
+    const { w, h } = reader, lf = await FrameSource.open(lender.video, 1e9);
+    try {
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const g = c.getContext("2d", { willReadFrequently: true })!;
+      await lf.seek(Math.max(0, Math.min(lf.info.frameCount - 1, from.markFrame))); g.drawImage(lf.video, 0, 0, w, h);
+      const theirs = grayOf(g.getImageData(0, 0, w, h).data, w, h);
+      const mine = grayOf(await reader.get(frame), w, h), near = grayOf(await reader.get(Math.max(0, Math.min(frameCount - 1, frame >= 4 ? frame - 4 : frame + 4))), w, h);
+      // how well two frames of this clip itself match is the yardstick
+      const usual = motion(near, mine), m = motion(theirs, mine);
+      if (!(usual.matched > 0 && m.matched >= 0.5 * usual.matched)) return false;
+      // no point of the picture may have moved by more than a restored pitch is allowed to sit off its camera
+      const lim = Math.max(3, w / 300);
+      for (const [x, y] of [[0, 0], [w, 0], [0, h], [w, h], [w / 2, h / 2]]) if (!(Math.hypot((m.s - 1) * x + m.dx, (m.s - 1) * y + m.dy) <= lim)) return false;
+      // and the pictures themselves must agree where the edges are (a camera moved by more than the matcher can follow
+      // can come back as "not moved"): about as well as two frames of this clip do, with room for the light changing
+      let mean = 0; for (let i = 0; i < mine.d.length; i += 16) mean += mine.d[i]; mean /= Math.ceil(mine.d.length / 16);
+      return edgeDiff(mine, theirs) <= 3 * edgeDiff(mine, near) + 0.04 * mean;
+    } finally { lf.close(); }
+  } catch { return false; }   // a lender that will not open is no lender: the clip's own pitch is looked for instead
 }
 
 type Light = { meta: AnalysisMeta; result: import("../types").AnalysisResult; video: Blob } | null;
@@ -88,7 +107,7 @@ export async function trackUnaided(id: string, list: AnalysisMeta[], onProgress?
       marks = trackingMarks(found.marks, found.far); markFrame = found.markFrame;
       cam = found.far?.length ? solveCameraPoints(marks.map((q) => ({ world: worldOf(q), px: q.px })), w, h) : m.cam;
       if (!isCamera(cam)) return { ok: false, why: "no-camera" };
-      if (!meta.onpitch) await api.patch(id, { onpitch: recordOnPitch(m.o, m.cam, found.markFrame, found.marks, { auto: found.how, tapPx: found.tapPx, far: found.far }) });
+      if (!meta.onpitch && !(await (api as unknown as { forTracking: (id: string) => Promise<Light> }).forTracking(id))?.meta.onpitch) await api.patch(id, { onpitch: recordOnPitch(m.o, m.cam, found.markFrame, found.marks, { auto: found.how, tapPx: found.tapPx, far: found.far }) });
       const rel = m.o.release;
       if (rel) ms = [rel.p[2], m.o.frontSeen ? 0.25 : 0.45, rel.height.value, rel.height.sigma, ...(rel.topFrame != null ? [rel.topFrame] : [])];
     }
