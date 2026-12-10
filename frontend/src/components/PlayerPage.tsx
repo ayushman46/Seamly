@@ -129,7 +129,7 @@ export default function PlayerPage({ pid, go }: { pid: string; go: (to: string) 
             <button className="btn primary" style={{ marginTop: 8 }} onClick={upload}><IUpload size={16} /> Analyse the first delivery</button>
           </div>
         ) : null}
-        {s.count === 0 && <div style={{ marginTop: 18 }}><BowlingLog player={data.player} onChange={(pl) => setData((d) => (d ? { ...d, player: { ...d.player, ...pl } } : d))} /></div>}
+        {s.count === 0 && <div><BowlingLog player={data.player} onChange={(pl) => setData((d) => (d ? { ...d, player: { ...d.player, ...pl } } : d))} /></div>}
         {s.count === 0 ? null : (
           <>
             <div className="stat-tiles">
@@ -235,7 +235,7 @@ export default function PlayerPage({ pid, go }: { pid: string; go: (to: string) 
             )}
 
             {cons.rows.length > 0 && cons.view && (
-              <section className="card card-pad" aria-labelledby="cons-title">
+              <section className="card card-pad" style={{ marginTop: 18 }} aria-labelledby="cons-title">
                 <div className="row wrap" style={{ gap: 8 }}>
                   <div role="heading" aria-level={2} id="cons-title" className="card-title grow" style={{ margin: 0 }}>Consistency</div>
                   <span className="faint" style={{ fontSize: 12 }}>last {Math.max(...cons.rows.map((r) => r.n))} deliveries · {VIEW_LABEL[cons.view].toLowerCase()}</span>

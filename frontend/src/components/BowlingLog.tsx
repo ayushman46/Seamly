@@ -44,7 +44,7 @@ export default function BowlingLog({ player, onChange }: { player: Player; onCha
   };
 
   return (
-    <section className="card card-pad" aria-labelledby="log-title">
+    <section className="card card-pad" style={{ marginTop: 18 }} aria-labelledby="log-title">
       <div role="heading" aria-level={2} id="log-title" className="card-title">Bowling log</div>
       <p className="muted" style={{ margin: "0 0 12px", fontSize: 13.5 }}>
         Count every bowling session (matches, nets, the practice plan) to keep {player.name}'s week inside
