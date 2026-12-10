@@ -952,7 +952,7 @@ export const api = {
       f.pace = body.pace ? cleanPace(body.pace) : null;
       if (body.pace && !f.pace) throw new Error("That ball-speed measurement isn't valid.");
     }
-    if (body.name !== undefined && body.name.trim()) f.name = body.name.trim().slice(0, 80);
+    if (typeof body.name === "string" && body.name.trim()) f.name = body.name.trim().slice(0, 80);
     if ("player_id" in body) {
       if (body.player_id) await requirePlayer(body.player_id).catch(() => { throw new Error("Unknown player."); });
       f.player_id = body.player_id ?? null;

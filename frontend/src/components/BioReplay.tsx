@@ -96,7 +96,7 @@ export default function BioReplay({ id, result, name, others = [], onClose }: {
     const out = canvasRef.current!;
     const ctx = out.getContext("2d")!;
     let renderer: THREE.WebGLRenderer;
-    try { renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); }
+    try { renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); renderer.debug.checkShaderErrors = false; }
     catch { setFailed(true); return; }
     renderer.setPixelRatio(1);
     renderer.setSize(W, H, false);

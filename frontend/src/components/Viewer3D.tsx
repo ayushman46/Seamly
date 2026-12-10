@@ -93,6 +93,7 @@ export default function Viewer3D({ id, result, frame, playing, onTogglePlay, onS
   useEffect(() => {
     const el = host.current!;
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.debug.checkShaderErrors = false;   // (three reads the shader log when this is on, and a lost context hands it null)
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     el.appendChild(renderer.domElement);
@@ -208,7 +209,7 @@ export default function Viewer3D({ id, result, frame, playing, onTogglePlay, onS
         const s = st.current;
         if (!s || failed) return;
         if (!cap) {
-          try { cap = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); }
+          try { cap = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); cap.debug.checkShaderErrors = false; }
           catch { failed = true; return; }   // no second WebGL context here: the clip shows the panel without the body
           cap.outputColorSpace = THREE.SRGBColorSpace;
           cap.setPixelRatio(1);

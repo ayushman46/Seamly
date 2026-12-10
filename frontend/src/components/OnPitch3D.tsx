@@ -167,7 +167,7 @@ export default function OnPitch3D({ id, result, meta, name, others, onClose, onM
     const canvas = canvasRef.current!;
     glCanvas.current = canvas;
     let renderer: THREE.WebGLRenderer;
-    try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true }); }
+    try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true }); renderer.debug.checkShaderErrors = false; }
     catch { setFailed(true); return; }
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     renderer.setSize(W, H, false);

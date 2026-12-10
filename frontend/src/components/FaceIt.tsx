@@ -127,7 +127,7 @@ export default function FaceIt({ result, name, pace, track, onClose }: {
     if (bones === undefined || !release) return;
     const canvas = canvasRef.current!;
     let renderer: THREE.WebGLRenderer;
-    try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true }); }
+    try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true }); renderer.debug.checkShaderErrors = false; }
     catch { setFailed(true); return; }
     renderer.setPixelRatio(1);
     renderer.setSize(W, H, false);
