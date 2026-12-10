@@ -6,6 +6,7 @@ import type { AnalysisMeta } from "../types";
 import { FrameSource } from "../engine/video";
 import { isCamera, solveCamera } from "./camcal";
 import { marksFor, sameCamera } from "./samecam";
+import { concerns } from "./sanity";
 import * as T from "./tracker";
 
 export type Unaided = { ok: true; kmh: number } | { ok: false; why: "no-video" | "no-camera" | "not-found" | "stopped" };
@@ -16,16 +17,22 @@ export function keepable(tr: { used: number; rmsPx: number; release: { kmh: { va
   return tr.used >= 6 && tr.rmsPx <= Math.max(2.5, w / 600) && kmh >= 55 && kmh <= 165 && tr.release.kmh.sigma <= 0.15 * kmh;
 }
 
+type Light = { meta: AnalysisMeta; result: import("../types").AnalysisResult; video: Blob } | null;
+
 export async function trackUnaided(id: string, list: AnalysisMeta[], onProgress?: (fraction: number) => void, cancelled: () => boolean = () => false): Promise<Unaided> {
-  const { meta, result } = await api.get(id);
-  if (!result?.events.br || !api.hasVideo(id)) return { ok: false, why: "no-video" };
-  const fs = await FrameSource.open(await (await fetch(api.videoUrl(id))).blob(), 1e9);
+  const got = await (api as unknown as { forTracking: (id: string) => Promise<Light> }).forTracking(id);
+  if (!got || !got.result.events.br) return { ok: false, why: "no-video" };
+  const { meta, result, video } = got;
+  // not on a clip the page itself will not vouch for (the wrong person followed, say), nor over a track made meanwhile
+  if (meta.track || concerns(result).some((c) => c.level === "block")) return { ok: false, why: "not-found" };
+  const fs = await FrameSource.open(video, 1e9);
   try {
     const k = Math.min(1, 1920 / fs.info.width), w = Math.round(fs.info.width * k), h = Math.round(fs.info.height * k);
-    const from = sameCamera(list, { id, created: meta.created, w, h, source_id: (meta as AnalysisMeta & { source_id?: string | null }).source_id });
+    const from = sameCamera(list, { id, created: meta.created, w, h, source_id: meta.source_id, view: meta.view, player_id: meta.player_id }, true);
     if (!from) return { ok: false, why: "no-camera" };
     const marks = marksFor(from, w), cam = solveCamera(marks, w, h), plain = T.poseHints(result, w);
-    if (!isCamera(cam) || !plain) return { ok: false, why: "no-camera" };
+    // (the marks must sit as well on their camera as a pitch restored in the tracker has to)
+    if (!isCamera(cam) || !plain || !(cam.rms < Math.max(4, w / 300))) return { ok: false, why: "no-camera" };
     // the release measured on the pitch, when this clip has one: where the ball starts is then measured, not assumed
     const op = meta.onpitch, ms = op?.release && op.releaseSigma ? [op.release[2], op.front ? 0.25 : 0.45, op.release[1], op.releaseSigma[1]] : null;
     const hints = ms ? { ...plain, measured: { z: ms[0], zSigma: ms[1], height: ms[2], heightSigma: ms[3], frame: null } } : plain;
@@ -42,5 +49,5 @@ export async function trackUnaided(id: string, list: AnalysisMeta[], onProgress?
     const moved = a.hints.releaseFrame !== hints.releaseFrame;
     await api.patch(id, { track: { ...T.recordOf(cam, markFrame, marks, null, a.sightings, sc.shifts, tr, a.hints), measured: ms, release: moved ? a.hints.releaseFrame : null, releaseSigma: moved ? 1.5 : null, unchecked: true } });
     return { ok: true, kmh: tr.release.kmh.value };
-  } finally { fs.close(); (api as { unload?: (id: string) => void }).unload?.(id); }
+  } finally { fs.close(); }
 }

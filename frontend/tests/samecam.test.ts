@@ -88,3 +88,22 @@ describe("deliveries cut from one video", () => {
     expect(sameCamera(list, me)?.sameVideo).toBe(false);
   });
 });
+
+describe("two cameras in one session", () => {
+  it("does not lend a clip from behind's pitch to one from in front, unless they are the same video", () => {
+    const front = { ...me, view: "front_on" };
+    expect(sameCamera([meta("a", 9_990, { track: track(), view: "behind" } as Partial<AnalysisMeta>)], front)).toBeNull();
+    expect(sameCamera([meta("a", 9_990, { track: track(), view: "front_on" } as Partial<AnalysisMeta>)], front)?.id).toBe("a");
+    expect(sameCamera([meta("a", 9_990, { track: track(), view: "behind" } as Partial<AnalysisMeta>)], { ...me })?.id).toBe("a");
+  });
+});
+
+describe("a camera borrowed with nobody looking", () => {
+  it("comes from the same video, or the same bowler", () => {
+    const mine = { ...me, player_id: "p1" };
+    expect(sameCamera([meta("a", 9_990, { track: track(), player_id: "p2" } as Partial<AnalysisMeta>)], mine, true)).toBeNull();
+    expect(sameCamera([meta("a", 9_990, { track: track(), player_id: "p2" } as Partial<AnalysisMeta>)], mine)?.id).toBe("a");
+    expect(sameCamera([meta("a", 9_990, { track: track(), player_id: "p1" } as Partial<AnalysisMeta>)], mine, true)?.id).toBe("a");
+    expect(sameCamera([meta("a", 9_990, { track: track(), player_id: "p2", source_id: "me" } as Partial<AnalysisMeta>)], mine, true)?.id).toBe("a");
+  });
+});

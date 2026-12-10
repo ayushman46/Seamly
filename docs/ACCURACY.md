@@ -1169,7 +1169,8 @@ Nothing in how a ball is measured changed; what changed is how much has to be ma
 ### The rest of a spell with no help
 
 Once one delivery has its pitch marked, the pitch map offers to track the others filmed from the same spot in one
-tap. Each uses that delivery's camera (the same video, or the same session and picture shape), starts from its own
+tap. Each uses that delivery's camera (the same video; or the same bowler, session, picture shape and view, with the
+marks sitting within 4 px of their camera), is skipped when the clip itself is in doubt, starts from its own
 release (the one measured on the pitch when the clip has it), and is kept only under the rule of the first automatic
 track: six sightings or more, a fit within 2.5 px (more on a larger picture), 55 to 165 km/h, and a stated doubt under
 15% of the speed. Anything else is left for taps. What is kept is marked unchecked (dashed on the map) until someone

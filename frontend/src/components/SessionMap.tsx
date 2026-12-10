@@ -13,8 +13,10 @@ const FAR = 14;   // metres of pitch shown from the batter's stumps
 
 /** Every tracked ball of a player on one pitch: the pitch map, the lengths and lines, the speeds and the stumps. */
 /** Deliveries filmed from behind or in front whose ball has not been tracked yet: a way in to each. */
-function Untracked({ list, go, onChanged }: { list: { id: string; name: string }[]; go: (to: string) => void; onChanged?: () => void }) {
-  // "Track them with no help": each ball is looked for with the camera of a delivery already marked from the same spot
+type Rest = { run: { i: number; n: number; frac: number } | null; said: string | null; all: () => void; stop: () => void };
+/** "Track them with no help": each ball is looked for with the camera of a delivery already marked from the same spot.
+ * (Held by the map itself, so what it found is still said when the first balls arrive and the card is redrawn.) */
+function useTrackRest(list: { id: string; name: string }[], onChanged?: () => void): Rest {
   const [run, setRun] = useState<{ i: number; n: number; frac: number } | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const stop = useRef(false);
@@ -31,12 +33,16 @@ function Untracked({ list, go, onChanged }: { list: { id: string; name: string }
         if (r.ok) got++; else if (r.why === "no-camera") noCam++;
         if (r.ok || r.why !== "stopped") tried++;
       }
-      setSaid(got === 0 && noCam === tried && tried > 0 ? "None of these has a delivery with its pitch marked from the same spot yet: track one by hand first, then try again."
+      setSaid(tried === 0 ? null : got === 0 && noCam === tried ? "None of these has a delivery of the same bowler with its pitch marked from the same spot yet: track one by hand first, then try again."
         : `${got} of ${tried} tracked${got > 0 ? " (dashed dots on the map until you have checked them)" : ""}.${tried - got > 0 ? ` The other ${tried - got} need${tried - got === 1 ? "s" : ""} your taps: pick ${tried - got === 1 ? "it" : "one"} below.` : ""}`);
     } catch (e) { setSaid((e as Error).message); }
     setRun(null);
     if (got > 0) onChanged?.();
   };
+  return { run, said, all: () => { void all(); }, stop: () => { stop.current = true; } };
+}
+function Untracked({ list, go, rest }: { list: { id: string; name: string }[]; go: (to: string) => void; rest: Rest }) {
+  const { run, said, all } = rest;
   if (!list.length && !said) return null;
   if (!list.length) return <div className="smap-todo"><p role="status">{said}</p></div>;
   return (
@@ -50,7 +56,7 @@ function Untracked({ list, go, onChanged }: { list: { id: string; name: string }
         <div className="row wrap smap-auto">
           {run ? <>
             <span role="status">Looking for the ball in delivery {run.i + 1} of {run.n}… {Math.round(run.frac * 100)}%</span>
-            <button type="button" className="btn sm ghost" onClick={() => { stop.current = true; }}>Stop</button>
+            <button type="button" className="btn sm ghost" onClick={rest.stop}>Stop</button>
           </> : <button type="button" className="btn sm" onClick={all} title="Uses the pitch already marked on a delivery filmed from the same spot; keeps a ball only when its flight fits tightly">Track {list.length === 1 ? "it" : `all ${list.length}`} with no help</button>}
           {said && !run && <span className="faint" role="status">{said}</span>}
         </div>
@@ -128,6 +134,7 @@ function MapShare({ balls, s, batter, name, when, target }: { balls: MapBall[]; 
 }
 
 export default function SessionMap({ balls, go, untracked = [], name, onChanged }: { balls: MapBall[]; go: (to: string) => void; untracked?: { id: string; name: string }[]; name?: string; onChanged?: () => void }) {
+  const rest = useTrackRest(untracked, onChanged);
   const [day, setDay] = useState<string>("all");
   const [batter, setBatter] = useState<"right" | "left">(() => {
     try { return localStorage.getItem("seamly-batter") === "left" ? "left" : "right"; } catch { return "right"; }
@@ -144,7 +151,7 @@ export default function SessionMap({ balls, go, untracked = [], name, onChanged 
       <section className="card card-pad smap-card" aria-labelledby="smap-title">
         <div role="heading" aria-level={2} id="smap-title" className="card-title">Pitch map</div>
         <p className="faint" style={{ fontSize: 13, margin: "8px 0 0" }}>Where every ball pitched, how fast it was and whether it would have hit the stumps, once the ball is tracked.</p>
-        <Untracked list={untracked} go={go} onChanged={onChanged} />
+        <Untracked list={untracked} go={go} rest={rest} />
       </section>
     ) : null;
   }
@@ -317,7 +324,7 @@ export default function SessionMap({ balls, go, untracked = [], name, onChanged 
           }}><IDownload size={13} /> Save as a spreadsheet (CSV)</button>
         </details>
       )}
-      <Untracked list={untracked} go={go} onChanged={onChanged} />
+      <Untracked list={untracked} go={go} rest={rest} />
     </section>
   );
 }

@@ -16,7 +16,9 @@ export const SAME_SESSION_S = 6 * 3600;
  * picture and within the same session, nearest in time. A track someone looked at is preferred over one kept with no
  * one looking, and a delivery cut from the same video over any other. Null when there is none.
  */
-export function sameCamera(list: AnalysisMeta[], me: { id: string; created: number; w: number; h: number; source_id?: string | null }): CamSource | null {
+export function sameCamera(list: AnalysisMeta[], me: { id: string; created: number; w: number; h: number; source_id?: string | null; view?: string | null; player_id?: string | null },
+  /** With nobody to look at the lines (lib/autoball.ts): another video counts only when it is of the same bowler. */
+  strict = false): CamSource | null {
   const mySource = me.source_id ?? me.id;
   let best: CamSource | null = null, bestCost = Infinity;
   for (const m of list) {
@@ -29,6 +31,9 @@ export function sameCamera(list: AnalysisMeta[], me: { id: string; created: numb
     if (Math.abs(src.w / src.h - me.w / me.h) > 0.01 * (me.w / me.h)) continue;
     const gap = Math.abs((m.created ?? 0) - me.created), sameVideo = (m.source_id ?? m.id) === mySource;
     if (!sameVideo && !(gap <= SAME_SESSION_S)) continue;
+    // a clip from in front and one from behind in the same session are two cameras, not one
+    if (!sameVideo && me.view && m.view && m.view !== me.view) continue;
+    if (strict && !sameVideo && (m.player_id ?? null) !== (me.player_id ?? null)) continue;
     const cost = Math.min(gap, SAME_SESSION_S) + (src.loose ? SAME_SESSION_S : 0) + (sameVideo ? 0 : 3 * SAME_SESSION_S);
     if (cost < bestCost) { bestCost = cost; best = { id: m.id, name: m.name, created: m.created, w: src.w, h: src.h, marks: src.marks, markFrame: src.markFrame, sameVideo }; }
   }

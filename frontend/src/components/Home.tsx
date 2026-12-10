@@ -281,6 +281,7 @@ function HistoryCard({ m, go, onDeleted, picked, onPick, player }: { m: Analysis
         <div className="hmeta">
           {player && <span className="chip info">{player}</span>}
           {m.view && <span className="chip">{VIEW_LABEL[m.view]}</span>}
+          {(m.pace || m.track) && <span className="chip" title={m.pace ? "Ball speed measured on this delivery" : "Ball speed from the tracked flight"}>{Math.round(m.pace ? m.pace.kmh : m.track!.kmh)} km/h</span>}
           {m.pair && <button type="button" className="chip accent" onClick={(e) => { e.stopPropagation(); go(`/two/${m.id}/${m.pair}`); }}
             title="This ball was also filmed by a second camera: open both together">Two cameras ›</button>}
           {m.arm && <span className="chip" title={m.arm_conf != null && m.arm_conf < 0.7 ? "Detected bowling arm, not certain: check it in Detection & settings" : undefined}>

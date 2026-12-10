@@ -693,9 +693,15 @@ export const api = {
     return { meta: pub(m) };
   },
   status: async (id: string) => { await loadAll(); await refresh(id); return pub(requireMeta(id)); },
-  /** Let go of an analysis's result and mesh held in memory (it is read from the store again when next opened): for
-   * work that goes through many analyses in a row. */
-  unload: (id: string) => { results.delete(id); meshBufs.delete(id); },
+  /** A finished analysis's result and video and nothing else, read straight from the store and not kept in memory:
+   * for work that goes through many analyses in a row (lib/autoball.ts). */
+  forTracking: async (id: string): Promise<{ meta: AnalysisMeta; result: AnalysisResult; video: Blob } | null> => {
+    await loadAll();
+    const m = metas.get(id);
+    if (!m || m.status !== "done") return null;
+    const result = results.get(id) ?? await db.get<AnalysisResult>("result", id), video = await db.get<Blob>("blob", inputKey(id));
+    return result && video ? { meta: pub(m), result, video } : null;
+  },
   remove: (id: string) => serial(id, async () => {
     await loadAll();
     await refresh(id);

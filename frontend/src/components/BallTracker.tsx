@@ -113,7 +113,7 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
   useEffect(() => {
     if (!src || onPitch) return;
     let live = true;
-    api.list().then((all) => { if (live) { setPrev(sameCamera(all, { id, created: meta.created, w: src.w, h: src.h, source_id: meta.source_id })); setNext(nextUntracked(all, { id, created: meta.created, player_id: meta.player_id })); } }).catch(() => undefined);
+    api.list().then((all) => { if (live) { setPrev(sameCamera(all, { id, created: meta.created, w: src.w, h: src.h, source_id: meta.source_id, view: meta.view })); setNext(nextUntracked(all, { id, created: meta.created, player_id: meta.player_id })); } }).catch(() => undefined);
     return () => { live = false; };
   }, [src, id, meta.created, meta.player_id, meta.source_id, onPitch]);
   const takePrev = (): boolean => {
