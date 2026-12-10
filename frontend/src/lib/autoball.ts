@@ -41,14 +41,15 @@ export async function trackUnaided(id: string, list: AnalysisMeta[], onProgress?
       if (!isCamera(cam) || !(cam.rms < Math.max(4, w / 300))) return { ok: false, why: "no-camera" };
     } else {
       // no delivery to borrow from: the pitch is looked for in this clip itself, as when a clip from behind first opens,
-      // and used only when the batter's wicket was found too (the bowler's end alone knows the far end poorly)
+      // and used only when the batter's end was found too (the bowler's end alone knows the far end poorly)
       if (meta.view !== "behind") return { ok: false, why: "no-camera" };
       const { autoCamera, trackingMarks } = await import("./autocam");
       const found = await autoCamera(reader, result, undefined, cancelled);
       if (cancelled()) return { ok: false, why: "stopped" };
-      if (!found || !found.far?.length) return { ok: false, why: "no-camera" };
+      // (the batter's end is in the marks themselves when the whole crease pattern or both wickets were found)
+      if (!found || !(found.far?.length || found.marks.some((m) => m.end === "batter"))) return { ok: false, why: "no-camera" };
       marks = trackingMarks(found.marks, found.far); markFrame = found.markFrame;
-      cam = solveCameraPoints(marks.map((q) => ({ world: worldOf(q), px: q.px })), w, h);
+      cam = found.far?.length ? solveCameraPoints(marks.map((q) => ({ world: worldOf(q), px: q.px })), w, h) : solveCamera(marks, w, h);
       if (!isCamera(cam)) return { ok: false, why: "no-camera" };
     }
     // the release measured on the pitch, when this clip has one: where the ball starts is then measured, not assumed
@@ -61,6 +62,8 @@ export async function trackUnaided(id: string, list: AnalysisMeta[], onProgress?
     const tr = T.withDoubt(a.tracked, cam, marks, a.sightings, sc.shifts, a.hints, null);
     if (!keepable(tr, w)) return { ok: false, why: "not-found" };
     const moved = a.hints.releaseFrame !== hints.releaseFrame;
+    // (a track made meanwhile, by hand or in another tab, is not written over)
+    if ((await (api as unknown as { forTracking: (id: string) => Promise<Light> }).forTracking(id))?.meta.track) return { ok: false, why: "not-found" };
     await api.patch(id, { track: { ...T.recordOf(cam, markFrame, marks, null, a.sightings, sc.shifts, tr, a.hints), measured: ms, release: moved ? a.hints.releaseFrame : null, releaseSigma: moved ? 1.5 : null, unchecked: true } });
     return { ok: true, kmh: tr.release.kmh.value };
   } finally { fs.close(); }

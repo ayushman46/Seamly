@@ -95,6 +95,7 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
   const [tracked, setTracked] = useState<Tracked | TrackProblem | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const edited = useRef(false);   // changed by hand or found again here (a track kept with no help also opens "dirty", to be confirmed)
   const [aim, setAim] = useState<Pt | null>(null);
   const cancel = useRef(false);
   // how the pitch gets marked: found from its creases with no help, around two taps on the stumps, or corner by corner
@@ -151,7 +152,8 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
   const hints = useMemo(() => {
     const h0 = src ? poseHints(result, src.w) : null;
     // the release measured on the pitch, when this clip has one: where the ball starts is then measured, not assumed
-    const ms = meta.track?.measured ?? (meta.onpitch?.release && meta.onpitch.releaseSigma ? [meta.onpitch.release[2], meta.onpitch.front ? 0.25 : 0.45, meta.onpitch.release[1], meta.onpitch.releaseSigma[1]] : null);
+    // (a kept track is read with the hint it was made with, and no other: its figures would not match one that arrived later)
+    const ms = meta.track ? (meta.track.measured ?? null) : (meta.onpitch?.release && meta.onpitch.releaseSigma ? [meta.onpitch.release[2], meta.onpitch.front ? 0.25 : 0.45, meta.onpitch.release[1], meta.onpitch.releaseSigma[1]] : null);
     const h = h0 && ms ? { ...h0, measured: { z: ms[0], zSigma: ms[1], height: ms[2], heightSigma: ms[3], frame: ms.length > 4 ? ms[4] : null } } : h0;
     return h && relFrame !== null && relFrame !== h.releaseFrame ? { ...h, releaseFrame: relFrame, releaseTSigma: relLoose ? 1.5 : undefined, hand: null, ankles: [], releaseHeight: null } : h;
   }, [result, src, relFrame, relLoose, meta.track?.measured, meta.onpitch?.release]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -380,7 +382,7 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
     if (!c || !s || !hints) return;
     const t = refit(c, st, s.shifts, hints, up);
     setTracked(isTracked(t) ? withDoubt(t, c, ms, st, s.shifts, hints, up) : t);
-    setDirty(true);
+    setDirty(true); edited.current = true;
   };
 
   // a press on the picture: aim with the magnifier, let go to place
@@ -509,7 +511,7 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
 
       setSc(s); setStep("ball"); setMode("ball");
       if (a && a.hints.releaseFrame !== hints.releaseFrame) { setRelFrame(a.hints.releaseFrame); setRelLoose(true); }
-      if (a) { setSightings(a.sightings); setTracked(withDoubt(a.tracked, c, ms, a.sightings, s.shifts, a.hints, upright)); setFrame(a.sightings[0].frame); setDirty(true); }
+      if (a) { setSightings(a.sightings); setTracked(withDoubt(a.tracked, c, ms, a.sightings, s.shifts, a.hints, upright)); setFrame(a.sightings[0].frame); setDirty(true); edited.current = true; }
       else { setSightings([]); setTracked(null); setNotFound(true); setFrame(hints.releaseFrame); }
     } catch (e) { flash((e as Error).message || "Looking for the ball failed.", true); }
     finally { setProgress(null); V.current.shown = -1; }
@@ -531,7 +533,7 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
     if (!camera || !sc || !tr || !hints) return;
     try {
       onMeta(await api.patch(id, { track: { ...recordOf(camera, markFrame, marks, upright, sightings, sc.shifts, tr, hints), measured: hints.measured ? [hints.measured.z, hints.measured.zSigma, hints.measured.height, hints.measured.heightSigma, ...(hints.measured.frame != null ? [hints.measured.frame] : [])] : null, release: relFrame, releaseSigma: relLoose ? 1.5 : null } }));
-      setDirty(false);
+      setDirty(false); edited.current = false;
       if (thenFace) onFace(); else flash("Ball tracking saved with this analysis.");
     } catch (e) { flash((e as Error).message, true); }
   };
@@ -686,7 +688,7 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
                     <button type="button" className="btn sm" disabled={progress !== null} onClick={findBall}><IRefresh size={13} /> Find it again</button>
                     {meta.track && <button type="button" className="btn sm" onClick={remove}><ITrash size={13} /> Remove</button>}
                     <button type="button" className="btn" disabled={!tr || !dirty} onClick={() => save()}><ICheck size={15} /> {meta.track?.unchecked && dirty ? "Looks right: keep it" : dirty || !meta.track ? "Save" : "Saved"}</button>
-                    <button type="button" className="btn primary" disabled={!tr} onClick={() => (dirty || !meta.track ? save(true) : onFace())}><IEye size={15} /> Face it</button>
+                    <button type="button" className="btn primary" disabled={!tr} onClick={() => (meta.track && (!dirty || (meta.track.unchecked && !edited.current)) ? onFace() : save(true))}><IEye size={15} /> Face it</button>
                   </div>
                   {onNext && next && meta.track && !dirty && (
                     <div className="trk-prev">
