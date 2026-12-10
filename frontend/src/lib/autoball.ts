@@ -5,7 +5,8 @@ import { api } from "../api";
 import type { AnalysisMeta } from "../types";
 import { FrameSource } from "../engine/video";
 import { isCamera, solveCamera, solveCameraPoints, worldOf, type Camera, type CameraProblem, type Mark } from "./camcal";
-import { marksFor, sameCamera } from "./samecam";
+import { marksFor, sameCamera, type CamSource } from "./samecam";
+import { grayOf, motion } from "./ballfind";
 import { concerns } from "./sanity";
 import * as T from "./tracker";
 
@@ -15,6 +16,23 @@ export type Unaided = { ok: true; kmh: number } | { ok: false; why: "no-video" |
 export function keepable(tr: { used: number; rmsPx: number; release: { kmh: { value: number; sigma: number } } }, w: number): boolean {
   const kmh = tr.release.kmh.value;
   return tr.used >= 6 && tr.rmsPx <= Math.max(2.5, w / 600) && kmh >= 55 && kmh <= 165 && tr.release.kmh.sigma <= 0.15 * kmh;
+}
+
+/** Does the lender's picture, at the frame its pitch was marked on, line up with this clip's? */
+async function sameSpot(from: CamSource, reader: { w: number; h: number; get: (f: number) => Promise<Uint8ClampedArray> }, frame: number, frameCount: number): Promise<boolean> {
+  const lender = await (api as unknown as { forTracking: (id: string) => Promise<Light> }).forTracking(from.id).catch(() => null);
+  if (!lender) return false;
+  const { w, h } = reader, lf = await FrameSource.open(lender.video, 1e9);
+  try {
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const g = c.getContext("2d", { willReadFrequently: true })!;
+    await lf.seek(Math.max(0, Math.min(lf.info.frameCount - 1, from.markFrame))); g.drawImage(lf.video, 0, 0, w, h);
+    const theirs = grayOf(g.getImageData(0, 0, w, h).data, w, h);
+    const mine = grayOf(await reader.get(frame), w, h), near = grayOf(await reader.get(Math.max(0, Math.min(frameCount - 1, frame >= 4 ? frame - 4 : frame + 4))), w, h);
+    // how well two frames of this clip itself match is the yardstick
+    const usual = motion(near, mine), m = motion(theirs, mine);
+    return m.matched >= 0.5 * usual.matched && usual.matched > 0 && Math.abs(m.s - 1) < 0.01 && Math.hypot(m.dx, m.dy) <= Math.max(3, w / 300);
+  } finally { lf.close(); }
 }
 
 type Light = { meta: AnalysisMeta; result: import("../types").AnalysisResult; video: Blob } | null;
@@ -33,7 +51,11 @@ export async function trackUnaided(id: string, list: AnalysisMeta[], onProgress?
     const reader = { w, h, get: async (f: number) => { await fs.seek(Math.max(0, Math.min(fs.info.frameCount - 1, f))); g.drawImage(fs.video, 0, 0, w, h); return g.getImageData(0, 0, w, h).data; } };
     const plain = T.poseHints(result, w);
     if (!plain) return { ok: false, why: "no-camera" };
-    const from = sameCamera(list, { id, created: meta.created, w, h, source_id: meta.source_id, view: meta.view, player_id: meta.player_id }, true);
+    let from = sameCamera(list, { id, created: meta.created, w, h, source_id: meta.source_id, view: meta.view, player_id: meta.player_id }, true);
+    // Another video's pitch is only this clip's pitch if the phone has not moved. Nobody is looking at the lines here,
+    // so the two pictures are laid over each other first: the ground and the nets must line up as two frames of one
+    // clip do. (A delivery cut from the same video needs no such check.)
+    if (from && !from.sameVideo && !(await sameSpot(from, reader, plain.releaseFrame, fs.info.frameCount))) from = null;
     let marks: Mark[], cam: Camera | CameraProblem, markFrame = plain.releaseFrame;
     // the release as measured on the pitch: [z, its doubt, height, its doubt, (the frame)]
     const op = meta.onpitch;
@@ -51,13 +73,13 @@ export async function trackUnaided(id: string, list: AnalysisMeta[], onProgress?
       }
     } else {
       // no delivery to borrow from: the pitch is looked for in this clip itself, as when a clip from behind first opens,
-      // and used only when the batter's end was found too (the bowler's end alone knows the far end poorly)
       if (meta.view !== "behind") return { ok: false, why: "no-camera" };
       const { autoCamera, trackingMarks } = await import("./autocam");
       const found = await autoCamera(reader, result, undefined, cancelled);
       if (cancelled()) return { ok: false, why: "stopped" };
-      // (the batter's end is in the marks themselves when the whole crease pattern or both wickets were found)
-      if (!found || !(found.far?.length || found.marks.some((m) => m.end === "batter"))) return { ok: false, why: "no-camera" };
+      // (a camera worked out from the bowler's end alone knows the far end poorly: one broadcast spinner came out 17%
+      // slow against the speed gun that way, outside its own range. With nobody looking, such a ball is left for taps.)
+      if (!found || (found.how === "near creases" && !found.far?.length)) return { ok: false, why: "no-camera" };
       // the bowler measured on that pitch first, exactly as the page does when such a clip opens: the release it finds
       // is where the ball starts
       const { measureWithDoubt, recordOnPitch } = await import("./onpitch");

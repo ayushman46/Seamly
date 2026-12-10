@@ -1185,6 +1185,14 @@ on the first one's pitch, gave 130.9 ± 3.9 km/h, 6.85 m and 21 cm outside off; 
 marked anywhere. The same ball marked and checked by hand gives 130.9 ± 3.9 km/h, 6.85 m and 21 cm. It was rendered at
 a true 128 km/h, so all are 2.3% fast, inside their own stated ±. (Without the release measured first the unaided
 figure was 133.3 ± 4.1: that step is worth about 2 km/h here.)
+Against the speed gun (four broadcast deliveries, private clips, put under one player with nothing marked and
+"Track all" pressed, 2026-12-10): 139.6 ± 10.5 km/h against the gun's 133.0 (+4.9%), 78.8 ± 2.6 against 80.9 (−2.6%),
+86.7 ± 3.2 against 91.6 (−5.3%), and 68.5 ± 4.8 against 82.2 (−16.7%). The last had only the bowler's end found, and
+is outside its own range: such a clip is now left for the user's taps when tracking in bulk (the page's own automatic
+track of a single clip still keeps it when that end was found finely, marked unchecked; it gives the same 68.5).
+The first run of this check borrowed one clip's pitch for another filmed by a different camera (162 km/h against
+133): a pitch from another video is now borrowed only when the two pictures line up as two frames of one clip do.
+
 Not tested: real spells of several balls from one fixed phone (none with a known speed is at hand), and a phone that
 is nudged between balls, which this cannot notice on its own; the lines drawn over the frame in the tracker show it.
 
