@@ -35,10 +35,20 @@ export async function trackUnaided(id: string, list: AnalysisMeta[], onProgress?
     if (!plain) return { ok: false, why: "no-camera" };
     const from = sameCamera(list, { id, created: meta.created, w, h, source_id: meta.source_id, view: meta.view, player_id: meta.player_id }, true);
     let marks: Mark[], cam: Camera | CameraProblem, markFrame = plain.releaseFrame;
+    // the release as measured on the pitch: [z, its doubt, height, its doubt, (the frame)]
+    const op = meta.onpitch;
+    let ms: number[] | null = op?.release && op.releaseSigma ? [op.release[2], op.front ? 0.25 : 0.45, op.release[1], op.releaseSigma[1]] : null;
     if (from) {
       marks = marksFor(from, w); cam = solveCamera(marks, w, h);
       // (the marks must sit as well on their camera as a pitch restored in the tracker has to)
       if (!isCamera(cam) || !(cam.rms < Math.max(4, w / 300))) return { ok: false, why: "no-camera" };
+      if (!ms) {
+        // no release measured on this clip yet: measured now, on the borrowed pitch (a phone on a stand: the picture
+        // is taken not to move between the frame the pitch is tied to and the others)
+        const { measureWithDoubt } = await import("./onpitch");
+        const rel = measureWithDoubt(result, marks, w, h, markFrame, null)?.o;
+        if (rel?.release) ms = [rel.release.p[2], rel.frontSeen ? 0.25 : 0.45, rel.release.height.value, rel.release.height.sigma, ...(rel.release.topFrame != null ? [rel.release.topFrame] : [])];
+      }
     } else {
       // no delivery to borrow from: the pitch is looked for in this clip itself, as when a clip from behind first opens,
       // and used only when the batter's end was found too (the bowler's end alone knows the far end poorly)
@@ -48,13 +58,20 @@ export async function trackUnaided(id: string, list: AnalysisMeta[], onProgress?
       if (cancelled()) return { ok: false, why: "stopped" };
       // (the batter's end is in the marks themselves when the whole crease pattern or both wickets were found)
       if (!found || !(found.far?.length || found.marks.some((m) => m.end === "batter"))) return { ok: false, why: "no-camera" };
+      // the bowler measured on that pitch first, exactly as the page does when such a clip opens: the release it finds
+      // is where the ball starts
+      const { measureWithDoubt, recordOnPitch } = await import("./onpitch");
+      const m = measureWithDoubt(result, found.marks, w, h, found.markFrame, found.shifts, found.tapPx);
+      if (!m) return { ok: false, why: "no-camera" };
       marks = trackingMarks(found.marks, found.far); markFrame = found.markFrame;
-      cam = found.far?.length ? solveCameraPoints(marks.map((q) => ({ world: worldOf(q), px: q.px })), w, h) : solveCamera(marks, w, h);
+      cam = found.far?.length ? solveCameraPoints(marks.map((q) => ({ world: worldOf(q), px: q.px })), w, h) : m.cam;
       if (!isCamera(cam)) return { ok: false, why: "no-camera" };
+      if (!meta.onpitch) await api.patch(id, { onpitch: recordOnPitch(m.o, m.cam, found.markFrame, found.marks, { auto: found.how, tapPx: found.tapPx, far: found.far }) });
+      const rel = m.o.release;
+      if (rel) ms = [rel.p[2], m.o.frontSeen ? 0.25 : 0.45, rel.height.value, rel.height.sigma, ...(rel.topFrame != null ? [rel.topFrame] : [])];
     }
     // the release measured on the pitch, when this clip has one: where the ball starts is then measured, not assumed
-    const op = meta.onpitch, ms = op?.release && op.releaseSigma ? [op.release[2], op.front ? 0.25 : 0.45, op.release[1], op.releaseSigma[1]] : null;
-    const hints = ms ? { ...plain, measured: { z: ms[0], zSigma: ms[1], height: ms[2], heightSigma: ms[3], frame: null } } : plain;
+    const hints = ms ? { ...plain, measured: { z: ms[0], zSigma: ms[1], height: ms[2], heightSigma: ms[3], frame: ms.length > 4 ? ms[4] : null } } : plain;
     const sc = await T.scan(reader, cam, markFrame, hints, (done, total) => onProgress?.(done / total), cancelled);
     if (cancelled()) return { ok: false, why: "stopped" };
     const a = sc ? T.autoTrack(cam, sc, hints, null) : null;

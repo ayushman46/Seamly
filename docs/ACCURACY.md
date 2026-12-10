@@ -1177,10 +1177,14 @@ track: six sightings or more, a fit within 2.5 px (more on a larger picture), 55
 15% of the speed. Anything else is left for taps. What is kept is marked unchecked (dashed on the map) until someone
 opens it.
 
-One check with a known answer: a second delivery made from the rendered test ball's own video, tracked with no help,
-gave 132.6 ± 3.9 km/h, 6.84 m and 21 cm outside off (133.3 ± 4.1 km/h with no pitch marked anywhere and no release
-measured on the pitch); the same ball marked and checked by hand gives 130.9 ± 3.9 km/h,
-6.85 m and 21 cm. The two differ only in the frame the pitch is tied to, and agree within their stated doubt.
+Where the clip has no release measured on the pitch yet, it is measured first (on the borrowed pitch, or the one found
+in the clip), as the page does when a clip from behind opens: the ball then starts from a measured point.
+
+One check with a known answer: a second delivery made from the rendered test ball's own video, tracked with no help
+on the first one's pitch, gave 130.9 ± 3.9 km/h, 6.85 m and 21 cm outside off; so did both deliveries with no pitch
+marked anywhere. The same ball marked and checked by hand gives 130.9 ± 3.9 km/h, 6.85 m and 21 cm. It was rendered at
+a true 128 km/h, so all are 2.3% fast, inside their own stated ±. (Without the release measured first the unaided
+figure was 133.3 ± 4.1: that step is worth about 2 km/h here.)
 Not tested: real spells of several balls from one fixed phone (none with a known speed is at hand), and a phone that
 is nudged between balls, which this cannot notice on its own; the lines drawn over the frame in the tracker show it.
 
