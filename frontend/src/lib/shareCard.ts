@@ -119,13 +119,15 @@ export async function renderShareCard(meta: AnalysisMeta, r: AnalysisResult, ins
     ctx.strokeStyle = C.line; ctx.lineWidth = 9; ctx.beginPath(); ctx.arc(sx, sy, 58, 0, Math.PI * 2); ctx.stroke();
     ctx.strokeStyle = C.accent; ctx.beginPath(); ctx.arc(sx, sy, 58, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * score) / 100); ctx.stroke();
     ctx.fillStyle = C.text; ctx.textAlign = "center"; ctx.font = `800 46px ${FONT}`; ctx.fillText(String(score), sx, sy + 12);
-    ctx.fillStyle = C.muted; ctx.font = `700 15px ${FONT}`; ctx.fillText((r.coaching.grade ?? "").toUpperCase(), sx, sy + 36);
+    ctx.fillStyle = C.muted; ctx.font = `700 13px ${FONT}`; ctx.fillText((r.coaching.grade ?? "").toUpperCase(), sx, sy + 35);
     ctx.textAlign = "left";
   }
 
   // measured ball speed, when the user timed it
-  if (meta.pace) {
-    const big = `${Math.round(meta.pace.kmh)} km/h`, small = `${Math.round(meta.pace.lo)}–${Math.round(meta.pace.hi)} est.`;
+  // (or read off the tracked flight of the ball)
+  if (meta.pace || meta.track) {
+    const big = `${Math.round(meta.pace ? meta.pace.kmh : meta.track!.kmh)} km/h`;
+    const small = meta.pace ? `${Math.round(meta.pace.lo)}–${Math.round(meta.pace.hi)} est.` : `± ${Math.round(meta.track!.kmhSigma)} ball tracked`;
     ctx.font = `800 34px ${FONT}`; const bw = ctx.measureText(big).width;
     ctx.font = `500 20px ${FONT}`; const sw = ctx.measureText(small).width;
     const px = IX + 20, py = IY + IH - 80, pw = bw + sw + 52;
