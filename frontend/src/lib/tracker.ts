@@ -374,6 +374,8 @@ export interface TrackRecord {
   releaseP?: number[] | null;
   kmh: number; kmhSigma: number;
   length: number | null; line: number | null; swing: number; deviation: number | null;
+  /** Whether the swing and the turn off the pitch stand clear of their own doubt (absent on tracks kept before this was stored). */
+  sure?: [boolean, boolean];
   height: number | null; hitting: "hitting" | "missing" | "close" | null;
   /** Where the ball passes the batter's stumps, metres across from the middle stump (the same way round as `line`); beside `height`. */
   atX?: number | null;
@@ -391,6 +393,7 @@ export function recordOf(cam: Camera, markFrame: number, marks: Mark[], upright:
     kmh: r2(tr.release.kmh.value), kmhSigma: r2(tr.release.kmh.sigma),
     length: tr.pitch ? r2(tr.pitch.length.value) : null, line: tr.pitch ? r2(tr.pitch.line.value) : null,
     swing: r2(tr.swing.value), deviation: tr.deviation ? r2(tr.deviation.value) : null,
+    sure: [Math.abs(tr.swing.value) > 1.5 * tr.swing.sigma && Math.abs(tr.swing.value) >= 0.03, !!tr.deviation && Math.abs(tr.deviation.value) >= Math.max(0.3, 1.5 * tr.deviation.sigma)],
     height: tr.stumps ? r2(tr.stumps.height.value) : null, atX: tr.stumps ? r2(tr.stumps.x.value) : null, hitting: tr.stumps?.hitting ?? null, rmsPx: r2(tr.rmsPx),
   };
 }

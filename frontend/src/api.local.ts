@@ -473,6 +473,7 @@ function cleanTrack(t: unknown): TrackRecord | null {
     // (left out when the file has none, so it is worked out once from the kept sightings: progress())
     ...(Array.isArray(r.releaseP) && r.releaseP.length === 3 && r.releaseP.every((v) => typeof v === "number" && Number.isFinite(v)) ? { releaseP: r.releaseP.slice() } : r.releaseP === null ? { releaseP: null } : {}),
     ...(r.unchecked === true ? { unchecked: true } : {}),
+    ...(Array.isArray(r.sure) && r.sure.length === 2 ? { sure: [r.sure[0] === true, r.sure[1] === true] as [boolean, boolean] } : {}),
   };
 }
 function cleanCrease(c: unknown): CreaseRecord | null {
@@ -1065,7 +1066,7 @@ export const api = {
     }
     const balls = mine.filter((m) => m.status === "done" && m.track).sort((a, b) => a.created - b.created)
       .map((m) => ({ id: m.id, created: m.created, name: m.name, kmh: m.track!.kmh, kmhSigma: m.track!.kmhSigma, length: m.track!.length, line: m.track!.line,
-        height: m.track!.height, atX: m.track!.atX ?? null, release: m.track!.releaseP ? [m.track!.releaseP[0], m.track!.releaseP[1]] as [number, number] : null, hitting: m.track!.hitting, swing: m.track!.swing, deviation: m.track!.deviation, ...(m.track!.unchecked ? { unchecked: true } : {}) }));
+        height: m.track!.height, atX: m.track!.atX ?? null, release: m.track!.releaseP ? [m.track!.releaseP[0], m.track!.releaseP[1]] as [number, number] : null, hitting: m.track!.hitting, swing: m.track!.swing, deviation: m.track!.deviation, ...(m.track!.sure ? { sure: m.track!.sure } : {}), ...(m.track!.unchecked ? { unchecked: true } : {}) }));
     // deliveries the ball could be tracked on but has not been: not filmed from the side
     const untracked = mine.filter((m) => m.status === "done" && !m.track && m.summary?.view && m.summary.view !== "side_on")
       .sort((x, y) => y.created - x.created).map((m) => ({ id: m.id, name: m.name }));

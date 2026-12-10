@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { summarise, lineKey, days, mapWords, ON_STUMPS, type MapBall } from "../src/lib/pitchmap";
+import { summarise, lineKey, days, mapWords, ON_STUMPS, type MapBall, movement } from "../src/lib/pitchmap";
 
 const ball = (id: string, length: number | null, line: number | null, kmh = 120, hitting: MapBall["hitting"] = null, created = 1_700_000_000): MapBall =>
   ({ id, created, kmh, kmhSigma: 2, length, line, hitting, swing: 0, deviation: null });
@@ -99,11 +99,11 @@ describe("the spell as a spreadsheet", () => {
     ], "right");
     const lines = csv.trim().split("\r\n");
     expect(lines).toHaveLength(3);
-    expect(lines[0].split(",")).toHaveLength(17);
+    expect(lines[0].split(",")).toHaveLength(18);
     const day = localDay(1_796_800_000);
     expect(day).toMatch(/^2026-12-(09|10)$/);
-    expect(lines[1]).toBe(`1,"Nets, ""ball 1""",${day},120.4,3.2,6.50,Good length,-0.30,Outside off,missing,0.80,-0.35,1.91,-0.43,0.12,-0.4,yes`);
-    expect(lines[2]).toBe(`2,,${localDay(1_796_800_060)},126.0,4.0,,,,,,,,,,0.00,,no`);
+    expect(lines[1]).toBe(`1,"Nets, ""ball 1""",${day},120.4,3.2,6.50,Good length,-0.30,Outside off,missing,0.80,-0.35,1.91,-0.43,0.12,-0.4,yes,Inswing`);
+    expect(lines[2]).toBe(`2,,${localDay(1_796_800_060)},126.0,4.0,,,,,,,,,,0.00,,no,Straight`);
   });
 });
 
@@ -167,5 +167,16 @@ describe("the target on the pitch map image", () => {
   it("says how many landed in it", () => {
     expect(targetText([tb("a", 7, -0.2), tb("b", 3, 0)], "channel", "right")).toBe("1 of 2 in the target: good length, just outside off");
     expect(targetText([tb("a", null, null)], "channel", "right")).toBeNull();
+  });
+});
+
+describe("the name of a ball's movement", () => {
+  it("reads which way from the batter's side, and counts only movement that is sure", () => {
+    expect(movement({ swing: -0.15, deviation: null, sure: [true, false] }, "right").name).toBe("Outswing");
+    expect(movement({ swing: -0.15, deviation: null, sure: [true, false] }, "left").name).toBe("Inswing");
+    expect(movement({ swing: -0.15, deviation: 2, sure: [false, true] }, "right").name).toBe("Moved in off the pitch");
+    expect(movement({ swing: 0.1, deviation: -1.5, sure: [true, true] }, "right").name).toBe("Inswing, then away off the pitch");
+    expect(movement({ swing: 0.02, deviation: 0.2 }, "right").name).toBe("Straight");
+    expect(movement({ swing: 0.1, deviation: null }, "right").air).toBe("in");
   });
 });

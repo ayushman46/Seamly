@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { movement } from "../lib/pitchmap";
 import type { AnalysisMeta, AnalysisResult } from "../types";
 import { api } from "../api";
 import { FrameSource } from "../engine/video";
@@ -768,6 +769,7 @@ function Result({ tr }: { tr: Tracked }) {
       <dl className="trk-read">
         <div><dt>Release</dt><dd><b>{tr.release.p[1].toFixed(2)} m</b> high, {cm(tr.release.p[0])} {tr.release.p[0] < 0 ? "left" : "right"} of middle stump, leaving {Math.abs(tr.release.down).toFixed(1)}° {tr.release.down >= 0 ? "below" : "above"} level</dd></div>
         {p && <div><dt>Pitched</dt><dd><b>{p.length.value.toFixed(2)} m</b> from the batter's stumps, {cm(p.line.value)} {Math.abs(p.line.value) < 0.005 ? "on" : p.line.value < 0 ? "to the off side of" : "to the leg side of"} middle (right-hander) <em>± {cm(p.line.sigma)}</em>; {Math.round(p.kmhIn)} → {Math.round(p.kmhOut)} km/h off the pitch</dd></div>}
+        <div><dt>Movement</dt><dd><b>{movement({ swing: tr.swing.value, deviation: tr.deviation?.value ?? null, sure: [swingSure, !!tr.deviation && Math.abs(tr.deviation.value) >= Math.max(0.3, 1.5 * tr.deviation.sigma)] }).name}</b> to a right-hander</dd></div>
         <div><dt>In the air</dt><dd>{swingSure ? <><b>{Math.round(swingCm)} cm</b> of swing to the {tr.swing.value < 0 ? "left" : "right"} as the bowler sees it</> : <>no swing beyond what can be told apart ({plusMinus(tr.swing.value, tr.swing.sigma, 0, 100)} cm)</>}</dd></div>
         {tr.deviation && <div><dt>Off the pitch</dt><dd><b>{Math.abs(tr.deviation.value).toFixed(1)}°</b> {Math.abs(tr.deviation.value) < Math.max(0.3, 1.5 * tr.deviation.sigma) ? "(straight on, within what can be told)" : `to the ${tr.deviation.value < 0 ? "left" : "right"}`} <em>± {tr.deviation.sigma.toFixed(1)}°</em></dd></div>}
         {st && <div><dt>At the stumps</dt><dd><b>{heightWord(st.height.value)}</b>, {cm(st.height.value)} up <em>± {cm(st.height.sigma)}</em>; {lineWord(off)} to a right-hander; <b>{stumpsText}</b>{st.measured ? "" : " (the bounce was not seen: this is where a usual bounce would take it)"}</dd></div>}

@@ -4,7 +4,7 @@ import { LENGTHS, lengthName } from "../lib/flight";
 import { STUMP_X } from "../lib/camcal";
 import { STUMP_H, STUMPS_W, BALL_R } from "../lib/flight";
 import { DATE_LOCALE } from "../lib/format";
-import { summarise, days, mapWords, lineKey, LINE_LABEL, releaseSummary, sinceLast, offWides, TARGETS, targetHits, targetZone, type TargetKey, releaseWords, mapCsv, type MapBall, type MapSummary } from "../lib/pitchmap";
+import { summarise, days, mapWords, lineKey, LINE_LABEL, releaseSummary, sinceLast, offWides, TARGETS, targetHits, targetZone, type TargetKey, releaseWords, mapCsv, movement, movementCount, type MapBall, type MapSummary } from "../lib/pitchmap";
 import { renderMapCard } from "../lib/mapCard";
 import { IAlert, IDownload, IUpload, IX } from "./Icons";
 
@@ -169,6 +169,8 @@ export default function SessionMap({ balls, go, untracked = [], name, onChanged 
   // (a ball kept with nobody looking opens in the tracker, to be checked)
   const open = (b: MapBall) => (b.unchecked ? `/a/${b.id}/track` : `/a/${b.id}`);
   const wides = offWides(shown, batter);
+  const mv = movementCount(shown, batter);
+  const mvParts = [mv.awayAir ? `${mv.awayAir} swung away` : "", mv.inAir ? `${mv.inAir} swung in` : "", mv.awayPitch ? `${mv.awayPitch} moved away off the pitch` : "", mv.inPitch ? `${mv.inPitch} moved in off the pitch` : ""].filter(Boolean);
   const since = sinceLast(balls, day === "all" ? null : day);
   const hv = hover ? shown.find((b) => b.id === hover) : null;
   return (
@@ -247,6 +249,7 @@ export default function SessionMap({ balls, go, untracked = [], name, onChanged 
           {s.called > 0 && (
             <p className="smap-note"><b>{s.hitting} of {s.called}</b> would have hit the stumps{s.close > 0 ? ` (${s.close} too close to call)` : ""}.</p>
           )}
+          {mv.n >= 2 && <p className="smap-note">Movement, to a {batter}-hander: {mvParts.length ? <>{mvParts.join(", ")}; <b>{mv.straight} of {mv.n}</b> went straight on.</> : <>all {mv.n} went straight on, within what can be told.</>}</p>}
           {wides.n > 0 && <p className="smap-note"><b>{wides.n} of {wides.of}</b> passed outside the off-side wide line (more than 89 cm from middle stump, the one-day guideline).</p>}
           {words && <p className="smap-note">{words}</p>}
           {since && <p className="smap-note"><b>{dateOf(since.day)} against {dateOf(since.before)}</b> ({since.n} balls, {since.nBefore} before): {since.text}</p>}
@@ -301,7 +304,7 @@ export default function SessionMap({ balls, go, untracked = [], name, onChanged 
           <summary>Ball by ball</summary>
           <div className="table-scroll">
             <table className="smap-tbl">
-              <thead><tr><th>#</th><th>Delivery</th><th>Speed</th><th>Length</th><th>Line</th><th>At the stumps</th><th>Let go</th></tr></thead>
+              <thead><tr><th>#</th><th>Delivery</th><th>Speed</th><th>Length</th><th>Line</th><th>Movement</th><th>At the stumps</th><th>Let go</th></tr></thead>
               <tbody>
                 {shown.map((b, i) => (
                   <tr key={b.id} className={hover === b.id ? "on" : ""} onMouseEnter={() => setHover(b.id)} onMouseLeave={() => setHover(null)}>
@@ -310,6 +313,7 @@ export default function SessionMap({ balls, go, untracked = [], name, onChanged 
                     <td>{Math.round(b.kmh)} <span className="faint">± {Math.max(1, Math.round(b.kmhSigma))} km/h</span></td>
                     <td>{b.length !== null ? <>{lengthName(b.length)} <span className="faint">{b.length.toFixed(1)} m</span></> : <span className="faint">not seen</span>}</td>
                     <td>{b.line !== null ? LINE_LABEL[lineKey(b.line, batter)] : <span className="faint">not seen</span>}</td>
+                    <td>{movement(b, batter).name}</td>
                     <td>{b.hitting === "hitting" ? "Hitting" : b.hitting === "missing" ? "Missing" : b.hitting === "close" ? "Too close to call" : <span className="faint">not reached</span>}{typeof b.height === "number" ? <span className="faint"> {Math.round(b.height * 100)} cm up</span> : null}</td>
                     <td>{b.release ? <>{b.release[1].toFixed(2)} m <span className="faint">{Math.abs(b.release[0]) < 0.05 ? "over middle" : `${Math.round(Math.abs(b.release[0]) * 100)} cm ${b.release[0] < 0 ? "left" : "right"}`}</span></> : <span className="faint">not known</span>}</td>
                   </tr>

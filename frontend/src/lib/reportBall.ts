@@ -2,7 +2,7 @@
 import type { TrackRecord } from "./tracker";
 import type { OnPitchRecord } from "./onpitch";
 import { lengthName } from "./flight";
-import { ON_STUMPS } from "./pitchmap";
+import { ON_STUMPS, movement } from "./pitchmap";
 
 export interface BallRow { label: string; value: string; note: string }
 
@@ -15,6 +15,7 @@ export function ballRows(track: TrackRecord | null | undefined, onpitch: OnPitch
     rows.push({ label: "Ball speed out of the hand", value: `${Math.round(track.kmh)} km/h ± ${track.kmhSigma.toFixed(1)}`, note: how });
     if (typeof track.length === "number") rows.push({ label: "Pitched", value: `${track.length.toFixed(1)} m from the batter's stumps`, note: lengthName(track.length).toLowerCase() });
     if (typeof track.line === "number") rows.push({ label: "Line where it pitched", value: Math.abs(track.line) <= ON_STUMPS ? "on the stumps" : `${cm(track.line)} to the ${track.line < 0 ? "left" : "right"} of middle stump`, note: "as the bowler sees it" });
+    if (typeof track.swing === "number") rows.push({ label: "Movement", value: movement(track).name, note: "to a right-hander; in the air and off the pitch, counted only when clear of its own doubt" });
     if (typeof track.height === "number") rows.push({ label: "At the batter's stumps", value: `${cm(track.height)} up${typeof track.atX === "number" ? `, ${Math.abs(track.atX) < 0.03 ? "on middle stump" : `${cm(track.atX)} ${track.atX < 0 ? "left" : "right"} of middle`}` : ""}`,
       note: track.hitting === "hitting" ? "would have hit the stumps" : track.hitting === "missing" ? "would have missed the stumps" : track.hitting === "close" ? "too close to the stumps to call" : "" });
   }

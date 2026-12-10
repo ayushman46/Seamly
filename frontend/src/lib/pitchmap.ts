@@ -12,6 +12,8 @@ export interface MapBall {
   length: number | null; line: number | null;
   hitting: "hitting" | "missing" | "close" | null;
   swing: number; deviation: number | null;
+  /** Whether the swing and the turn stand clear of their own doubt, where the track says (lib/tracker.ts recordOf). */
+  sure?: [boolean, boolean];
   /** At the batter's stumps: how high the ball is and how far across from the middle stump, metres. */
   height?: number | null; atX?: number | null;
   /** Where the ball left the hand: metres across from the bowler's middle stump (the same way round as `line`) and metres up. */
@@ -173,14 +175,36 @@ export function releaseWords(s: ReleaseSummary): string {
  */
 /** The day a ball was bowled as the bowler's own calendar has it: YYYY-MM-DD. */
 export const localDay = (created: number): string => { const d = new Date(created * 1000), p = (v: number) => String(v).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+/** How a ball moved, for the batter it was bowled to: in the air and off the pitch. */
+export interface Movement { air: "in" | "away" | null; pitch: "in" | "away" | null; name: string }
+/**
+ * The name a coach would give the ball's movement. World x negative is a right-hander's off side, so a ball moving
+ * that way goes away from a right-hander and in to a left-hander. Movement counts only when it stands clear of its own
+ * doubt; on tracks kept before that was stored, when it is plainly large (8 cm of swing, 1° off the pitch).
+ */
+export function movement(b: Pick<MapBall, "swing" | "deviation" | "sure">, batter: "right" | "left" = "right"): Movement {
+  const way = (v: number): "in" | "away" => ((v < 0) === (batter === "right") ? "away" : "in");
+  const swung = b.sure ? b.sure[0] : Math.abs(b.swing) >= 0.08, turned = b.deviation !== null && (b.sure ? b.sure[1] : Math.abs(b.deviation) >= 1);
+  const air = swung && b.swing !== 0 ? way(b.swing) : null, pitch = turned && b.deviation ? way(b.deviation) : null;
+  const a = air === "in" ? "Inswing" : air === "away" ? "Outswing" : null, p = pitch === "in" ? "in off the pitch" : pitch === "away" ? "away off the pitch" : null;
+  return { air, pitch, name: a && p ? `${a}, then ${p}` : a ?? (p ? `Moved ${p}` : "Straight") };
+}
+
+/** How many balls moved each way (in the air or off the pitch), for the summary under the map. */
+export function movementCount(balls: MapBall[], batter: "right" | "left" = "right"): { n: number; inAir: number; awayAir: number; inPitch: number; awayPitch: number; straight: number } {
+  const out = { n: balls.length, inAir: 0, awayAir: 0, inPitch: 0, awayPitch: 0, straight: 0 };
+  for (const b of balls) { const m = movement(b, batter); if (m.air === "in") out.inAir++; if (m.air === "away") out.awayAir++; if (m.pitch === "in") out.inPitch++; if (m.pitch === "away") out.awayPitch++; if (!m.air && !m.pitch) out.straight++; }
+  return out;
+}
+
 export function mapCsv(balls: MapBall[], batter: "right" | "left" = "right"): string {
   const q = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const n = (v: number | null | undefined, d = 2) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(d) : "");
-  const head = ["ball", "delivery", "date", "speed_kmh", "speed_plus_minus", "length_m", "length", "line_m", `line_to_${batter}_hander`, "at_stumps", "height_at_stumps_m", "across_at_stumps_m", "release_height_m", "release_across_m", "swing_m", "off_the_pitch_deg", "checked"];
+  const head = ["ball", "delivery", "date", "speed_kmh", "speed_plus_minus", "length_m", "length", "line_m", `line_to_${batter}_hander`, "at_stumps", "height_at_stumps_m", "across_at_stumps_m", "release_height_m", "release_across_m", "swing_m", "off_the_pitch_deg", "checked", "movement"];
   const rows = balls.map((b, i) => [
     String(i + 1), q(b.name ?? ""), localDay(b.created), n(b.kmh, 1), n(b.kmhSigma, 1),
     n(b.length), b.length !== null ? lengthName(b.length) : "", n(b.line), b.line !== null ? LINE_LABEL[lineKey(b.line, batter)] : "",
-    b.hitting ?? "", n(b.height), n(b.atX), n(b.release?.[1]), n(b.release?.[0]), n(b.swing), n(b.deviation, 1), b.unchecked ? "no" : "yes",
+    b.hitting ?? "", n(b.height), n(b.atX), n(b.release?.[1]), n(b.release?.[0]), n(b.swing), n(b.deviation, 1), b.unchecked ? "no" : "yes", q(movement(b, batter).name),
   ].join(","));
   return [head.join(","), ...rows].join("\r\n") + "\r\n";
 }
