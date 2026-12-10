@@ -64,11 +64,13 @@ const WIRE: [V3, V3][] = (() => {
 
 const BAND_CSS = ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#8b5cf6"];
 
-export default function BallTracker({ id, result, meta, name, onClose, onMeta, onFace, flash, onPitch, onNext }: {
+export default function BallTracker({ id, result, meta, name, onClose, onMeta, onFace, flash, onPitch, onNext, onRest }: {
   id: string; result: AnalysisResult; meta: AnalysisMeta; name: string; onClose: () => void;
   onMeta: (m: AnalysisMeta) => void; onFace: () => void; flash: (text: string, bad?: boolean) => void;
   /** Go on to track another delivery of the same session. */
   onNext?: (id: string) => void;
+  /** To the bowler's page, where the rest of the spell can be tracked with no help. */
+  onRest?: () => void;
   /** Only the pitch is wanted (for measuring the bowler on it): called with the marks once the camera fits. */
   onPitch?: (rec: { w: number; h: number; markFrame: number; marks: Mark[] }) => void;
 }) {
@@ -686,6 +688,7 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
                     <div className="trk-prev">
                       <span>Saved. <b>{next.name}</b> has no ball track yet.</span>
                       <button type="button" className="btn sm" onClick={() => onNext(next.id)}><INext size={13} /> Track the next ball</button>
+                      {onRest && <button type="button" className="btn sm ghost" onClick={onRest} title="On the bowler's page, under the pitch map: every other ball filmed from the same spot, in one tap">Or track the rest with no help</button>}
                     </div>
                   )}
                 </>

@@ -160,3 +160,12 @@ describe("off-side wides", () => {
     expect(offWides(bs, "left").ids).toEqual(["b"]);
   });
 });
+
+import { targetText } from "../src/lib/mapCard";
+describe("the target on the pitch map image", () => {
+  const tb = (id: string, length: number | null, line: number | null) => ({ id, created: 1, kmh: 120, kmhSigma: 3, length, line, hitting: null, swing: 0, deviation: 0 });
+  it("says how many landed in it", () => {
+    expect(targetText([tb("a", 7, -0.2), tb("b", 3, 0)], "channel", "right")).toBe("1 of 2 in the target: good length, just outside off");
+    expect(targetText([tb("a", null, null)], "channel", "right")).toBeNull();
+  });
+});

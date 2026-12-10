@@ -882,7 +882,7 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
       {track && result && meta && (
         <Suspense fallback={null}>
           <BallTracker id={id} result={result} meta={meta} name={meta.name ?? "delivery"} onMeta={setMeta} flash={flash}
-            onFace={() => { setTrack(false); setFace(true); }} onNext={(n) => go(`/a/${n}/track`)}
+            onFace={() => { setTrack(false); setFace(true); }} onNext={(n) => go(`/a/${n}/track`)} onRest={meta.player_id ? () => go(`/p/${meta.player_id}`) : undefined}
             onClose={() => { setTrack(false); if (openTrack) go(`/a/${id}`); requestAnimationFrame(() => trackBtn.current?.focus({ preventScroll: true })); }} />
         </Suspense>
       )}

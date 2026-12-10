@@ -60,7 +60,7 @@ function Untracked({ list, go, onChanged }: { list: { id: string; name: string }
 }
 
 /** "Share": the pitch map as one image, previewed, then shared (phones) or saved as a PNG. */
-function MapShare({ balls, s, batter, name, when }: { balls: MapBall[]; s: MapSummary; batter: "right" | "left"; name?: string; when: string | null }) {
+function MapShare({ balls, s, batter, name, when, target }: { balls: MapBall[]; s: MapSummary; batter: "right" | "left"; name?: string; when: string | null; target?: TargetKey | null }) {
   const [busy, setBusy] = useState(false);
   const [card, setCard] = useState<{ blob: Blob; url: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -69,7 +69,7 @@ function MapShare({ balls, s, batter, name, when }: { balls: MapBall[]; s: MapSu
   const make = async (hide = hideName) => {
     setBusy(true); setErr(null);
     try {
-      const blob = await renderMapCard(balls, s, { name: hide ? null : name, when, batter });
+      const blob = await renderMapCard(balls, s, { name: hide ? null : name, when, batter, target });
       setCard((old) => { if (old) URL.revokeObjectURL(old.url); return { blob, url: URL.createObjectURL(blob) }; });
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
@@ -173,7 +173,7 @@ export default function SessionMap({ balls, go, untracked = [], name, onChanged 
               {ds.map((d) => <option key={d.key} value={d.key}>{dateOf(d.key)} ({d.n})</option>)}
             </select>
           )}
-          {s.pitched > 0 && <MapShare balls={shown} s={s} batter={batter} name={name} when={day === "all" ? (ds.length === 1 ? dateOf(ds[0].key) : null) : dateOf(day)} />}
+          {s.pitched > 0 && <MapShare balls={shown} s={s} batter={batter} name={name} target={target || null} when={day === "all" ? (ds.length === 1 ? dateOf(ds[0].key) : null) : dateOf(day)} />}
           <div className="seg" role="group" aria-label="Batter">
             <button type="button" className={batter === "right" ? "on" : ""} aria-pressed={batter === "right"} onClick={() => pick("right")}>Right-hander</button>
             <button type="button" className={batter === "left" ? "on" : ""} aria-pressed={batter === "left"} onClick={() => pick("left")}>Left-hander</button>

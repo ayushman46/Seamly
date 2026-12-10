@@ -4,7 +4,7 @@
  */
 import { LENGTHS, STUMP_H } from "./flight";
 import { STUMP_X } from "./camcal";
-import { LINE_LABEL, mapWords, releaseSummary, type MapBall, type MapSummary } from "./pitchmap";
+import { LINE_LABEL, TARGETS, mapWords, releaseSummary, targetHits, targetZone, type MapBall, type MapSummary, type TargetKey } from "./pitchmap";
 
 const W = 1080, H = 1350, PAD = 64;
 const C = { bg: "#0b0b0c", card: "#151517", line: "#2d2d32", text: "#f4f4f5", muted: "#a1a1aa", faint: "#8b8b93", accent: "#3ddc97", red: "#e11d48" };
@@ -12,8 +12,14 @@ const FONT = "Inter, -apple-system, 'Segoe UI', Roboto, sans-serif";
 export const BAND_COLOURS = ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#8b5cf6"];
 const FAR = 14;
 
+export interface CardOpts { name?: string | null; when?: string | null; batter: "right" | "left"; target?: TargetKey | null }
+/** The target line of the card: how many balls landed in the chosen zone. */
+export function targetText(balls: MapBall[], key: TargetKey, batter: "right" | "left"): string | null {
+  const h = targetHits(balls, key, batter), name = TARGETS.find((t) => t.key === key)?.name;
+  return h.n > 0 && name ? `${h.hit} of ${h.n} in the target: ${name.charAt(0).toLowerCase()}${name.slice(1)}` : null;
+}
 /** What the card says, apart from the drawing: worked out here so it can be checked without a canvas. */
-export function mapCardText(s: MapSummary, o: { name?: string | null; when?: string | null; batter: "right" | "left" }) {
+export function mapCardText(s: MapSummary, o: CardOpts) {
   return {
     title: o.name ? `${o.name}'s pitch map` : "Pitch map",
     sub: `${s.balls} ${s.balls === 1 ? "ball" : "balls"} tracked${o.when ? ` · ${o.when}` : ""} · to a ${o.batter}-hander`,
@@ -49,7 +55,7 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
-export async function renderMapCard(balls: MapBall[], s: MapSummary, o: { name?: string | null; when?: string | null; batter: "right" | "left" }): Promise<Blob> {
+export async function renderMapCard(balls: MapBall[], s: MapSummary, o: CardOpts): Promise<Blob> {
   try { await document.fonts?.ready; } catch { /* system fonts then */ }
   const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
   const ctx = cv.getContext("2d")!;
@@ -78,6 +84,11 @@ export async function renderMapCard(balls: MapBall[], s: MapSummary, o: { name?:
   ctx.beginPath(); ctx.moveTo(X(-1.32), Y(0)); ctx.lineTo(X(1.32), Y(0)); ctx.moveTo(X(-1.5), Y(1.22)); ctx.lineTo(X(1.5), Y(1.22)); ctx.stroke();
   ctx.fillStyle = "#fde68a";
   for (const sx of [-STUMP_X, 0, STUMP_X]) { ctx.beginPath(); ctx.arc(X(sx), Y(0), 5, 0, Math.PI * 2); ctx.fill(); }
+  if (o.target) {
+    const z = targetZone(o.target, o.batter);
+    ctx.fillStyle = "rgba(61,220,151,0.22)"; ctx.fillRect(X(z.x0), Y(z.from), X(z.x1) - X(z.x0), (z.to - z.from) * m);
+    ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 2.5; ctx.strokeRect(X(z.x0), Y(z.from), X(z.x1) - X(z.x0), (z.to - z.from) * m);
+  }
   if (s.group) {
     ctx.strokeStyle = "rgba(255,255,255,0.55)"; ctx.setLineDash([8, 7]); ctx.lineWidth = 2;
     ctx.beginPath(); ctx.ellipse(X(s.group.centre[0]), Y(s.group.centre[1]), Math.max(8, s.group.line * m * WX), Math.max(8, s.group.length * m), 0, 0, Math.PI * 2); ctx.stroke();
@@ -127,6 +138,11 @@ export async function renderMapCard(balls: MapBall[], s: MapSummary, o: { name?:
     ctx.fillStyle = C.text; ctx.font = `600 25px ${FONT}`; y = wrap(ctx, t.stumps, RX + 30, y, RW - 30, 32, 2) + 14;
   }
   // (beside the small pictures there is room for the first half of the sentence only)
+  const aimed = o.target ? targetText(balls, o.target, o.batter) : null;
+  if (aimed) {
+    ctx.fillStyle = C.accent; ctx.fillRect(RX, y - 22, 18, 18);
+    ctx.fillStyle = C.text; ctx.font = `600 23px ${FONT}`; y = wrap(ctx, aimed, RX + 30, y - 6, RW - 30, 30, 2) + 16;
+  }
   const words = t.words && extras ? t.words.replace(/ \(they vary.*$/, ".") : t.words, wordsEnd = extras ? MY + MH + 6 : H - 120;
   if (words && y + 8 + 31 <= wordsEnd + 31) { ctx.fillStyle = C.muted; ctx.font = `500 23px ${FONT}`; wrap(ctx, words, RX, y + 8, RW, 31, Math.max(1, Math.floor((wordsEnd - y) / 31))); }
 
