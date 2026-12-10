@@ -1188,8 +1188,8 @@ figure was 133.3 ± 4.1: that step is worth about 2 km/h here.)
 Against the speed gun (four broadcast deliveries, private clips, put under one player with nothing marked and
 "Track all" pressed, 2026-12-10): 139.6 ± 10.5 km/h against the gun's 133.0 (+4.9%), 78.8 ± 2.6 against 80.9 (−2.6%),
 86.7 ± 3.2 against 91.6 (−5.3%), and 68.5 ± 4.8 against 82.2 (−16.7%). The last had only the bowler's end found, and
-is outside its own range: such a clip is now left for the user's taps when tracking in bulk (the page's own automatic
-track of a single clip still keeps it when that end was found finely, marked unchecked; it gives the same 68.5).
+is outside its own range: with only the bowler's end found the ball is no longer followed with no help at all, in bulk
+or when a single clip opens (it used to be, when that end was found finely); "Track the ball" with taps is still there.
 The first run of this check borrowed one clip's pitch for another filmed by a different camera (162 km/h against
 133): a pitch from another video is now borrowed only when the two pictures line up as two frames of one clip do.
 
