@@ -1285,7 +1285,7 @@ body.pace-measuring { padding-bottom: 150px; }
 @font-face { font-family: "Barlow Condensed"; font-weight: 500; font-style: normal; font-display: swap; src: url("./assets/fonts/barlow-condensed-latin-500-normal.woff2") format("woff2"); }
 @font-face { font-family: "Barlow Condensed"; font-weight: 600; font-style: normal; font-display: swap; src: url("./assets/fonts/barlow-condensed-latin-600-normal.woff2") format("woff2"); }
 @font-face { font-family: "Barlow Condensed"; font-weight: 700; font-style: normal; font-display: swap; src: url("./assets/fonts/barlow-condensed-latin-700-normal.woff2") format("woff2"); }
-.bio-overlay { position: fixed; inset: 0; z-index: 70; background: rgba(2, 4, 8, 0.9); display: grid; place-items: center; padding: 12px; overflow: auto; }
+.bio-overlay { position: fixed; inset: 0; z-index: 70; background: #04060b; display: grid; place-items: center; padding: 12px; overflow: auto; }
 .bio-sheet { width: min(1180px, 100%, calc((100vh - 190px) * 16 / 9)); min-width: min(320px, 100%); }
 .bio-sheet.portrait { width: min(560px, 100%, calc((100vh - 220px) * 3 / 4)); }
 .bio-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
