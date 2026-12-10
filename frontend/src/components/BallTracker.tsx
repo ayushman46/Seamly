@@ -304,6 +304,7 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
     if (rec.release != null) { setRelFrame(rec.release); setRelLoose((rec.releaseSigma ?? 0) > 1); }
     setSc({ frames: [...shifts.keys()].sort((a, b) => a - b), shifts, cands: new Map(), still: false });
     setSightings(st); setUpright(up); setStep("ball"); setFrame(st[0]?.frame ?? rec.markFrame);
+    if (rec.unchecked) setDirty(true);   // kept with nobody looking: saving it as it stands is how it is checked
     const h0 = rec.release != null && rec.release !== hints.releaseFrame ? { ...hints, releaseFrame: rec.release, releaseTSigma: rec.releaseSigma ?? undefined, hand: null, ankles: [], releaseHeight: null } : hints;
     const t = refit(c0, st, shifts, h0, up);
     setTracked(isTracked(t) ? withDoubt(t, c0, ms, st, shifts, h0, up) : t);
@@ -677,11 +678,14 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
                       {upright && <button type="button" className="btn sm" onClick={() => { setUpright(null); fitNow(sightings, null); }}>Forget the sun</button>}
                     </div>
                   </div>
+                  {meta.track?.unchecked && dirty && (
+                    <p className="trk-now"><span className="pulse" /> This ball was tracked with no help. Step through the frames: if the marks sit on the ball and the blue lines on the pitch, keep it; if not, move them or find it again.</p>
+                  )}
                   <div className="trk-row end">
                     <button type="button" className="btn sm" onClick={() => { setStep("marks"); setFrame(markFrame); }}>Back to the pitch marks</button>
                     <button type="button" className="btn sm" disabled={progress !== null} onClick={findBall}><IRefresh size={13} /> Find it again</button>
                     {meta.track && <button type="button" className="btn sm" onClick={remove}><ITrash size={13} /> Remove</button>}
-                    <button type="button" className="btn" disabled={!tr || !dirty} onClick={() => save()}><ICheck size={15} /> {dirty || !meta.track ? "Save" : "Saved"}</button>
+                    <button type="button" className="btn" disabled={!tr || !dirty} onClick={() => save()}><ICheck size={15} /> {meta.track?.unchecked && dirty ? "Looks right: keep it" : dirty || !meta.track ? "Save" : "Saved"}</button>
                     <button type="button" className="btn primary" disabled={!tr} onClick={() => (dirty || !meta.track ? save(true) : onFace())}><IEye size={15} /> Face it</button>
                   </div>
                   {onNext && next && meta.track && !dirty && (
