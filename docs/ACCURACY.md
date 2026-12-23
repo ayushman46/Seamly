@@ -1224,6 +1224,63 @@ put at the hip and the frame drawn as an estimate (`arm_tucked`). Only the non-b
 - It measures nothing where the background is too unlike itself between frames (a crowd, moving leaves), and nothing
   for a limb drawn over the bowler's own path. It says an arm is not where it was drawn; it does not find where it is.
 
+## 9u. The bowling arm, the other arm and the key moments, measured on 93 clips (2026-12-23)
+
+Thirteen agents audited the arm decision, the non-bowling arm, the key moments and low-quality video, two wrote
+fixes, one reviewed the code and three judged before against after blind. Measured on stage B replayed over stored
+model output: 68 clips, 10 fresh full-quality browser runs, 15 clips squeezed to WhatsApp quality (478 px).
+
+**Which arm bowls** (`decideBowlingArm`, switches in `ARM_RULES`).
+
+| | Before | After |
+|---|---|---|
+| Stored clips, wrong arm (65 with truth) | 6 | 5, all mirrored rendered figures |
+| Right, but confidence under 0.5 | 12 | 5 |
+| WhatsApp quality, wrong arm (15) | 4 | 0 |
+| WhatsApp quality, release over 2 frames from full quality | 8 | 3 |
+
+- An arm that is up and over again 0.35 to 0.8 s after its best top did not bowl (`came_back`): the front arm reaches
+  up before the release and is flung up behind after it. When the bowling arm itself was never read, the release is
+  put 0.43 of the way between those two tops and marked as an estimate (one clip, release 48 against 48 to 49 by eye).
+- "Fast and high" scales both arms by the faster arm's speed; two swings as strong as each other abstain; a first
+  swing plainly the stronger settles it; with no up-and-over to go by, the wrist that gets plainly higher votes.
+- A wrist up or down for one frame only is put back between its neighbours for reading the swing (`mendWristSpikes`).
+  **Only for reading the swing.** Drawn that way, five of five frames judged blind were worse (a raised arm folded
+  down to the hip), so the joints drawn and measured stay as the model read them.
+- **Which hand holds the ball, from the pixels: tried, not added.** Ball-coloured pixels round each wrist gave a vote
+  on 6 of 38 clips (all right, thresholds tuned on those clips), never from behind (0 of 17), and at half size 7 right
+  to 4 wrong. The ball is a few pixels across and usually hidden in the hand.
+
+**Key moments.** Release confidence follows how much of a swing it was (a man lifting a sweater scored 0.95, now
+0.44); the follow-through is looked for from 0.2 s after the release; a foot stop counts only where the ankle was seen;
+the 90 fps "fastest just past the top" step only where the arm is seen to be fast at the top.
+
+**The non-bowling arm** (`pose2d.armImplausible`, `limbseen.placeHidden`). By eye on 435 frames of 34 real clips the
+arm was wrong on 42. A forearm over 1.6 times the clip's own, or a wrist read onto the bowling arm between landing and
+release with the model the less sure of it, is flagged whatever the confidence. A short flagged stretch is carried
+across from the believable frames either side; otherwise tucked. Lengths are measured against the bowler's size at
+each frame (trunk, or 0.6 of the longer leg, median over 0.3 s): with one length for the whole clip, a bowler who
+shrinks or grows in the picture had ordinary forearms flagged and a wrist three forearms out let through.
+
+| | Before | After |
+|---|---|---|
+| Wrong frames drawn as a solid, seen arm (42) | 13 | 5 |
+| Wrong frames moved to an estimate | 4 | 28 |
+| Right frames moved (392) | 0 | 2 |
+| Rendered clips, wrist error on moved frames | 62.7 cm | 31.3 cm |
+
+The picture check (§9t) now compares colour, takes the lower quartile over witness frames, and refuses witnesses by
+skeleton, not box: real arms reading as background 6 of 50 to 0 of 56, empty forearms caught 4 of 6 to 6 of 6.
+
+**Blind, 150 pairs, three judges:** after 103, before 16, same 12, both wrong 17. Of the 16 losses, five were the
+wrist mender in the drawing (now not drawn), one a size-scale misfire (fixed), four a batter analysed in place of the
+bowler on one low-quality clip. Left: nets_behind 49, afg_b 12 and afg_h 16, where the flag is right or arguable and
+the stand-in is no better than what the model drew; bumrah's follow-through, two frames, no truth.
+
+**Not fixed.** The five mirrored rendered figures; low-quality eedy and et60 releases; a hidden arm's stand-in is an
+estimate and is drawn as one. The flag rules' thresholds were chosen on the audited frames, so their score there is
+in-sample.
+
 ## 10. Still to do
 
 - Telling an umpire's signal or a fielder from a bowler when the clip has no clear delivery near the camera (§9j), and the

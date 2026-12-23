@@ -64,7 +64,8 @@ describe("checking a drawn limb against the picture", () => {
     expect(Math.hypot(wr[0] - hip[0], wr[1] - hip[1])).toBeLessThan(Math.hypot(pose(xs[t])[9][0] - hip[0], pose(xs[t])[9][1] - hip[1]) * 0.6);
     expect(k[1]).toEqual(pose(xs[1]));
     expect(k[t][10]).toEqual(pose(xs[t])[10]);                            // the other arm is not touched
-    const k2 = base(), blip = tuckHidden(k2, xs.map((_, q) => [0, q === 4 ? 1 : 0, 0, 0]), 0, fps);
+    // (one frame is a blip at 50 frames a second and over; at 30 it is 0.033 s and counts)
+    const k2 = base(), blip = tuckHidden(k2, xs.map((_, q) => [0, q === 4 ? 1 : 0, 0, 0]), 0, 60);
     expect(blip.some(Boolean)).toBe(false); expect(k2[4]).toEqual(pose(xs[4]));
     const k3 = base(); tuckHidden(k3, xs.map(() => [1, 1, 0, 0]), 0, fps);
     expect(Math.hypot(k3[5][9][0] - k3[5][11][0], k3[5][9][1] - k3[5][11][1])).toBeLessThan(1e-6);   // upper arm gone too: the hand at the hip

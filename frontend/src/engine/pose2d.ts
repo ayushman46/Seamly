@@ -597,3 +597,80 @@ export function smoothKeypoints(kp: Arr3, fps: number): Arr3 {
   put(arms, Math.min(12.0, 0.4 * fps));
   return out.map((f) => f.map((p) => p.map(f32)));
 }
+
+/**
+ * A non-bowling arm drawn where an arm cannot be. Two things the joints themselves give away, whatever confidence
+ * the model put on them (by eye on 435 frames of 34 real clips a wrist given 0.55 to 0.85 was wrong one time in
+ * eight, and 15 of the 42 wrong arms were drawn as seen):
+ *  - `long`: the forearm is far longer than any forearm the clip shows when both its ends are surely seen. A picture
+ *    can shorten a bone, never lengthen it; the elbow is on a knee, or the wrist on the other hand (16 frames
+ *    flagged at 1.6 times, all 16 wrong).
+ *  - `copy`: one hand read twice. With the front arm pulled down in front of the chest and the camera behind, the
+ *    model walks its wrist across the back onto the bowling arm. Only once the hands have parted after `from` (back-
+ *    foot landing) and up to the release (in the gather and the follow-through two hands really are together, and in
+ *    the run-up they pass each other), only when the model is less than
+ *    sure of this wrist, and only when it is the less sure of the two (or its forearm is long as well): where the
+ *    bowling forearm is itself too long, the bowling wrist is the copy and this arm is left alone.
+ * `kp`: the joints as the model read them (not smoothed), `nb`: the non-bowling arm (0 left, 1 right), `br`: the
+ * release frame, `from`: the frame before back-foot landing, `to`: two frames after the follow-through (both rules
+ * were measured between those and are not used outside them: in the run-up nobody has looked). Returns the frames each rule flags; `like`: frames not
+ * flagged that look enough like either fault, at any moment of the clip, to be the same misreading when they stand
+ * beside a flagged one; `doubt`: frames the arm should not be placed by (as `like`, and any frame with the wrist on
+ * the bowling arm, however sure the model: the hands may really be together there, but an arm carried towards it
+ * ends on the bowling arm); and `fore`, the clip's long forearm in pixels. Nothing is moved here.
+ */
+export function armImplausible(kp: Arr3, kc: Arr2, nb: 0 | 1, from: number, br: number | null, to: number, fps: number): { long: boolean[]; copy: boolean[]; like: boolean[]; doubt: boolean[]; fore: number } {
+  const T = kp.length, long = new Array<boolean>(T).fill(false), copy = new Array<boolean>(T).fill(false), like = new Array<boolean>(T).fill(false), doubt = new Array<boolean>(T).fill(false);
+  if (!IMPL.on || T < 3) return { long, copy, like, doubt, fore: 0 };
+  const [, el, wr] = nb === 0 ? [5, 7, 9] : [6, 8, 10], [, elB, wrB] = nb === 0 ? [6, 8, 10] : [5, 7, 9];
+  const d = (p: number[], q: number[]) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+  const at = (v: number[], q: number) => v[Math.min(v.length - 1, Math.floor(q * v.length))];
+  // the clip's own measures: the trunk's length, and a long forearm among those surely seen
+  // (and the bowler's size at each frame against the clip's middle size, `r`: from behind he shrinks to a third as he
+  // runs away, a broadcast camera zooms, and one length for the whole clip called ordinary forearms long where he was
+  // large and let a wrist three forearms out pass where he was small. The size is the trunk, or the longer leg where
+  // that says more (a trunk bent towards the camera at the release is short in the picture; 0.6 of thigh and shin is
+  // a trunk), taken as the median over 0.3 s either side.)
+  const tl: number[] = [], fa: number[] = [], size = new Array<number>(T).fill(NaN);
+  const trunkAt = (t: number) => d([(kp[t][5][0] + kp[t][6][0]) / 2, (kp[t][5][1] + kp[t][6][1]) / 2], [(kp[t][11][0] + kp[t][12][0]) / 2, (kp[t][11][1] + kp[t][12][1]) / 2]);
+  for (let t = 0; t < T; t++) {
+    const p = kp[t], c = kc[t];
+    let v = 0;
+    if (Math.min(c[5], c[6], c[11], c[12]) >= 0.5) { v = trunkAt(t); tl.push(v); }
+    for (const [h, k, a] of [[11, 13, 15], [12, 14, 16]]) if (Math.min(c[h], c[k], c[a]) >= 0.5) v = Math.max(v, 0.6 * (d(p[h], p[k]) + d(p[k], p[a])));
+    if (v > 0) size[t] = v;
+  }
+  tl.sort((a, b) => a - b);
+  const TL = tl.length ? at(tl, 0.5) : 0;
+  if (!(TL > 0)) return { long, copy, like, doubt, fore: 0 };
+  const r = new Array<number>(T).fill(1);
+  if (IMPL.local) {
+    const all = size.filter((v) => v > 0).sort((a, b) => a - b), mid = all.length ? at(all, 0.5) : 0, w = Math.max(2, Math.round(0.3 * fps));
+    if (mid > 0) for (let t = 0; t < T; t++) {
+      const near = size.slice(Math.max(0, t - w), t + w + 1).filter((v) => v > 0).sort((a, b) => a - b);
+      if (near.length >= 3) r[t] = Math.min(2.5, Math.max(0.4, at(near, 0.5) / mid));
+    }
+  }
+  for (let t = 0; t < T; t++) for (const [e, w] of [[7, 9], [8, 10]]) if (Math.min(kc[t][e], kc[t][w]) >= 0.8) fa.push(d(kp[t][e], kp[t][w]) / r[t]);
+  fa.sort((a, b) => a - b);
+  const F0 = fa.length >= 5 ? at(fa, 0.9) : 0.6 * TL;
+  let parted = false;
+  const weak = new Array<boolean>(T).fill(false);
+  const last = br === null ? -1 : br + Math.max(1, Math.round(IMPL.afterS * fps));
+  for (let t = 0; t < T; t++) {
+    const p = kp[t], c = kc[t], fore = d(p[el], p[wr]), F = F0 * r[t], TLt = TL * r[t];
+    long[t] = t >= from && t <= to && fore > IMPL.long * F;
+    const near = parted && t <= last && c[wr] < IMPL.conf && Math.min(d(p[wr], p[wrB]), d(p[wr], p[elB])) < IMPL.near * TLt && d(p[elB], p[wrB]) <= IMPL.bowlSane * F;
+    weak[t] = near;
+    const by = Math.min(d(p[wr], p[wrB]), d(p[wr], p[elB])) < IMPL.near * TLt;
+    like[t] = IMPL.likeLong ? fore > IMPL.ownLong * F || (by && c[wr] < IMPL.conf) : by && c[wr] < IMPL.conf;
+    doubt[t] = fore > IMPL.ownLong * F || by;
+    if (near && (c[wr] < c[wrB] || fore > IMPL.ownLong * F)) copy[t] = true;
+    if (t >= from && d(p[wr], p[wrB]) > IMPL.apart * TLt) parted = true;
+  }
+  // (the frame beside one flagged, itself on the bowling arm but with the model the surer of this wrist, is the same misreading)
+  if (IMPL.beside) { const c0 = copy.slice(), l0 = long.slice(); for (let t = 0; t < T; t++) if (weak[t] && !c0[t] && ((t > 0 && (c0[t - 1] || l0[t - 1])) || (t + 1 < T && (c0[t + 1] || l0[t + 1])))) copy[t] = true; }
+  return { long, copy, like, doubt, fore: F0 };
+}
+/** Settings of armImplausible (lengths in the clip's long forearm, distances in trunk lengths). */
+export const IMPL = { on: true, long: 1.6, near: 0.25, conf: 0.8, bowlSane: 1.4, ownLong: 1.3, apart: 1.0, afterS: 0.034, beside: true, grow: true, likeLong: false, local: true };

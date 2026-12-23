@@ -104,7 +104,7 @@ export interface AnalysisResult {
   arms_raw?: number[][][];
   /** per frame: was the non-bowling arm's [elbow, wrist] not seen (hidden behind the body) and carried across? 0/1 */
   arm_lost?: number[][];
-  /** Frames (1) where the picture showed the non-bowling arm was not where the model drew it, and it was tucked against the body (engine/limbseen.ts). */
+  /** Frames (1) where the non-bowling arm was not where the model drew it (the picture shows background there, engine/limbseen.ts; or the joints cannot be an arm, pose2d.armImplausible) and was placed instead: carried across from the frames either side, or tucked against the body. An estimate; arm_lost is set on the same frames. */
   arm_tucked?: number[];
   /** were the arms corrected by the arm tracer (engine/armnet.ts)? */
   arm_tracer?: boolean;

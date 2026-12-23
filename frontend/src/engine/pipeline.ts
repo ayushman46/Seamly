@@ -13,10 +13,10 @@ import { Lifter, cocoToH36m } from "./lifter";
 import { FrameSource, repeatedFraction, segmentShots, signature, sigDistance, videoInfoDict,
   type Signature, type VideoInfo } from "./video";
 import { IDENTITY, MotionEstimator, appearance, detectionsByTrack, toGrey, track, type FrameDets, FLOW_SIZE } from "./tracking";
-import { isDelivery, scoreTracks, trackScoreDict, type Detection, type TrackScore, type TrackScoreDict } from "./bowler";
+import { bowlerFirst, bowlerLead, isDelivery, scoreTracks, trackScoreDict, type Detection, type TrackScore, type TrackScoreDict } from "./bowler";
 import { ARMNET, loadArmNet, traceArms } from "./armnet";
-import { assemble, bodyHeightPx, fixArmGlitches, fixSwaps, hampel, interpolateGaps, mendLostArms, MEND, smoothKeypoints } from "./pose2d";
-import { armPeakSpeed, bestUpswing, classifyView, decideBowlingArm, detectEvents, facingDirection, sizeTrend, stabilise, strideAcross, wristLift } from "./events";
+import { armImplausible, IMPL, assemble, bodyHeightPx, fixArmGlitches, fixSwaps, hampel, interpolateGaps, mendLostArms, MEND, smoothKeypoints } from "./pose2d";
+import { armPeakSpeed, bestUpswing, classifyView, decideBowlingArm, detectEvents, facingDirection, mendWristSpikes, releaseBetween, sizeTrend, stabilise, strideAcross, wristLift } from "./events";
 import { estimateWorldFrame, reconstruct } from "./kinematics";
 import { FEET_OUT_TIP, HAND_OUT_TIP, compute, feetOutOfFrame, handOutOfFrame, type Ctx } from "./metrics";
 import { coach } from "./coaching";
@@ -24,7 +24,7 @@ import { exportMesh, worldToThree } from "./body";
 import { COCO_FLIP, COCO_NAMES, H36M_FLIP, H36M_NAMES, H36M_PARENTS, PELVIS, eventsAsDict, sideForArm, toWorld,
   worldFrameDict, type Arm, type EventKey, type Events, type ViewInfo } from "./types";
 import { round } from "./util";
-import { LIMB_ON, armsOnBackground, greyOf, tuckHidden, type Grey, type Witness } from "./limbseen";
+import { LIMB, LIMB_ON, armsOnBackground, greyOf, hiddenByPicture, placeHidden, type Grey, type Witness } from "./limbseen";
 
 export const STAGES: [string, string, number][] = [
   ["probe", "Loading models & reading video", 0.08],
@@ -218,19 +218,6 @@ function usableLength(kc: Arr2, motions: (number[][] | undefined)[], peak: numbe
   return T;
 }
 
-/** The ball is bowled before it is played. A batter lifting and swinging the bat turns the arms through as wide an
- * arc as a bowler does, and can outscore the bowler; but the swing comes a fraction of a second after the release.
- * So when a second person, in the picture at the same time, made a comparable arm sweep 0.25 to 1.2 s before the
- * top-scoring one, that earlier person is the bowler and the top scorer is the batter. `list` is best first. */
-function bowlerFirst(list: TrackScore[], stride: number, fps: number): TrackScore[] {
-  const top = list[0];
-  if (!top?.sweep) return list;
-  const earlier = list.find((d) => d !== top && !!d.sweep && d.shot === top.shot && d.track !== top.track && d.score >= 0.6 * top.score
-    && d.legs_visibility >= 0.5 && Math.min(d.last, top.last) - Math.max(d.first, top.first) >= 5 * stride
-    && top.sweep!.peak_frame - d.sweep.peak_frame >= 0.25 * fps && top.sweep!.peak_frame - d.sweep.peak_frame <= 1.2 * fps);
-  return earlier ? [earlier, ...list.filter((d) => d !== earlier)] : list;
-}
-
 function select(info: VideoInfo, perShot: Map<number, Detection[]>, opts: Options, stride: number, fps: number): [TrackScore[], TrackScore] {
   let scores: TrackScore[] = [];
   for (const [si, dets] of perShot) scores = scores.concat(scoreTracks(detectionsByTrack(dets), si, fps, info.height, stride, true));
@@ -248,7 +235,7 @@ function select(info: VideoInfo, perShot: Map<number, Detection[]>, opts: Option
     else throw new AnalysisError("We couldn't find a bowling delivery in this video. Make sure the bowler's full body is visible "
       + "from run-up to follow-through, ideally filmed side-on or from behind the bowler.");
   }
-  deliveries = bowlerFirst(deliveries, stride, fps);
+  deliveries = bowlerLead(deliveries, scores.filter((x) => opts.shot === null || !perShot.has(opts.shot) || x.shot === opts.shot), stride, fps);
   const best = deliveries[0].score;
   deliveries = deliveries.filter((d, i) => i === 0 || (d.legs_visibility >= 0.5 && d.score >= 0.4 * best));
   const uniq: TrackScore[] = [];
@@ -549,7 +536,7 @@ async function stageA(src: FrameSource, opts: Options, models: Models, prog: Pro
   for (let fr = f0; fr < f1; fr++) bbox.push(boxes.get(fr) ?? [NaN, NaN, NaN, NaN]);
   const meanKc = kc.flat().reduce((a, b) => a + b, 0) / Math.max(1, kc.length * 17);
   let limbBg: number[][] | undefined;
-  try { limbBg = armsOnBackground(kpS, crops.slice(0, kpS.length), witnesses.filter((w) => w.frame < kpS.length), mot, bbox); } catch { limbBg = undefined; }
+  try { limbBg = armsOnBackground(kpS, crops.slice(0, kpS.length), witnesses.filter((w) => w.frame < kpS.length), mot, bbox, kp, W); } catch { limbBg = undefined; }
   const stageA: StageA = {
     X, X_alt, seq, kp, kp_s: kpS, kc, motions: mot, bbox, timestamps: info.timestamps, feet, ...(limbBg ? { limb_bg: limbBg } : {}),
     meta: {
@@ -667,6 +654,10 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   const sweep = meta.sweep;
   const depthW = meta.pose3d === "sam3d" ? 20 : null;
   prog.stage("events", 0.1);
+  // (a wrist misread for a single frame is put back between its neighbours for whatever reads the arms' swing, the arm
+  // decision and the events: events.ts. The joints drawn and measured stay as read: mended in the drawing, five of
+  // five frames judged blind were worse, a raised arm folded down to the hip.)
+  const sig = (k: Arr3): Arr3 => mendWristSpikes(k, realFps)[0];
   let sweepLo = Math.trunc(clip(sweep.start - f0, 0, T - 1));
   let sweepHi = Math.trunc(clip(sweep.end - f0, 0, T - 1));
   let sweepSide: string | null = sweep.side;
@@ -677,8 +668,8 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
     // What shows from every side is the wrist going up and over. When either arm has a clear one near the scan's
     // window but outside it, the delivery is there: the window moves to it, and the scan's guess at the arm is dropped.
     const w = Math.trunc(0.8 * realFps);
-    const [vr, tr] = bestUpswing(kpS, kc, 6, 8, 10, sweepLo - w, sweepHi + w, realFps);
-    const [vl, tl] = bestUpswing(kpS, kc, 5, 7, 9, sweepLo - w, sweepHi + w, realFps);
+    const [vr, tr] = bestUpswing(sig(kpS), kc, 6, 8, 10, sweepLo - w, sweepHi + w, realFps);
+    const [vl, tl] = bestUpswing(sig(kpS), kc, 5, 7, 9, sweepLo - w, sweepHi + w, realFps);
     let [v, at] = vr >= vl ? [vr, tr] : [vl, tl];
     const [v2, at2] = vr >= vl ? [vl, tl] : [vr, tr];
     // the other arm went over first, 0.15 to 0.45 s earlier and nearly as strongly: this one is the trailing arm
@@ -688,7 +679,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
     // arm: at 25 frames a second the arm's fall after the top is three frames long and scores lower than it should,
     // and the scan had settled on the front arm's rise before the delivery, eight frames early)
     const topIn = ([q, t]: [number, number]) => (t >= sweepLo - m && t <= sweepHi + m ? q : 0);   // (one that tops out inside the window)
-    const inside = Math.max(topIn(bestUpswing(kpS, kc, 6, 8, 10, sweepLo - m, sweepHi + m, realFps)), topIn(bestUpswing(kpS, kc, 5, 7, 9, sweepLo - m, sweepHi + m, realFps)));
+    const inside = Math.max(topIn(bestUpswing(sig(kpS), kc, 6, 8, 10, sweepLo - m, sweepHi + m, realFps)), topIn(bestUpswing(sig(kpS), kc, 5, 7, 9, sweepLo - m, sweepHi + m, realFps)));
     if ((v >= 3.5 || (v >= 3.0 && inside < 2.5)) && (at < sweepLo - m || at > sweepHi + m)) {
       sweepLo = Math.max(0, at - Math.trunc(0.25 * realFps));
       sweepHi = Math.min(T - 1, at + m);
@@ -702,14 +693,20 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   let P = skel.joints;
   let labelsSwapped = false;
   let arm: Arm, armConf: number, votes: Record<string, number>;
+  // (set when the arm was settled by the other arm going up twice, before and after the release: its two tops)
+  let between: [number, number] | null = null;
   if (opts.bowling_arm === "auto") {
-    [arm, armConf, votes] = decideBowlingArm(kpS, kc, P, realFps, sweepSide, armWindow, true);
+    [arm, armConf, votes, , between] = decideBowlingArm(sig(kpS), kc, P, realFps, sweepSide, armWindow, true);
   } else {
     arm = opts.bowling_arm; armConf = 1; votes = { user: 1 };
-    const [, , av, clearTop] = decideBowlingArm(kpS, kc, P, realFps, sweepSide, armWindow, true);
+    const [autoArm, , av, clearTop, btw] = decideBowlingArm(sig(kpS), kc, P, realFps, sweepSide, armWindow, true);
     const other = arm === "right" ? -1 : 1;
+    // (the arm the user gave is the one the cues settle on themselves, by the other arm going up twice: the labels are
+    // right as they stand, and the release is looked for as it is without the user's word. Without this, confirming the arm the app had chosen
+    // mirrored the labels onto the front arm and moved the release ten frames on one clip.)
+    if (autoArm === arm && btw) between = btw;
     // (or the other arm plainly goes up and over and this one plainly does not, whatever the speed cues say)
-    if ((av.fast_high_2d === other && (av.speed_2d === other || av.over_top === other)) || (clearTop && av.over_top === other)) {
+    else if ((av.fast_high_2d === other && (av.speed_2d === other || av.over_top === other)) || (clearTop && av.over_top === other)) {
       // every cue says the *other* arm bowls: the detector labelled left/right as if the bowler faced the other
       // way (front/back ambiguity). Mirror the labels consistently in 2D and 3D.
       kpS = kpS.map((f) => COCO_FLIP.map((j) => f[j]));
@@ -724,15 +721,24 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   // The non-bowling arm where the picture shows it is not where the model drew it (engine/limbseen.ts): tucked
   // against the body, and counted as an estimate from here on. `limbFlip`: the arms' labels are the other way round
   // from stage A's.
+  // (the joints as the model read them, under the same labels as the smoothed ones: pose2d.armImplausible reads these)
+  let kpR: Arr3 = labelsSwapped ? A.kp.map((f) => COCO_FLIP.map((j) => f[j])) : A.kp;
   let limbFlip = labelsSwapped;
   const kpSBeforeTuck = kpS;
-  let hidNB: boolean[] | null = null;
-  const applyTuck = () => {
-    hidNB = null;
-    if (!LIMB_ON.on || !A.limb_bg || A.limb_bg.length !== kpS.length) return;
-    const cols = limbFlip ? A.limb_bg.map((r) => [r[2], r[3], r[0], r[1]]) : A.limb_bg;
+  let hidNB: boolean[] | null = null, kpPre = kpS;
+  // (`also`: frames where the joints themselves say the arm cannot be where it was drawn, found once the release is known)
+  const applyTuck = (also: boolean[] | null = null, doubt: boolean[] | null = null, maxFore = Infinity) => {
+    hidNB = null; kpPre = kpS;
+    const nbArm = arm === "right" ? 0 : 1, pic = LIMB_ON.on && !!A.limb_bg && A.limb_bg.length === kpS.length;
+    if (!pic && !also) return;
+    // (frames an arm is not placed by, and the clip's forearm: read from the joints alone, so known before the events are)
+    if (!doubt) { const d0 = armImplausible(kpR, kc, nbArm, 0, null, -1, realFps); doubt = d0.doubt; if (d0.fore > 0) maxFore = d0.fore; }
+    const cols = !pic ? null : limbFlip ? A.limb_bg!.map((r) => [r[2], r[3], r[0], r[1]]) : A.limb_bg!;
     kpS = kpS.map((f) => f.map((q) => q.slice()));
-    hidNB = tuckHidden(kpS, cols, arm === "right" ? 0 : 1, realFps);
+    const hid = cols ? hiddenByPicture(kpS, cols, nbArm, realFps) : kpS.map(() => false);
+    if (also) for (let t = 0; t < hid.length; t++) hid[t] = hid[t] || !!also[t];
+    placeHidden(kpS, hid, (t) => !!cols && cols[t][nbArm * 2] >= LIMB.gone, nbArm, realFps, doubt, maxFore);
+    hidNB = hid;
   };
   applyTuck();
   // (one-frame misreadings mended as stage A now does, for analyses whose stage A was made before it did; the same
@@ -771,7 +777,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   // from in front or behind is often the front arm; the bowling arm's own clearest up-and-over, on the refined
   // keypoints, is the better anchor when there is one.
   const anchorFor = (sd: ReturnType<typeof sideForArm>): number => {
-    const [v, at] = bestUpswing(kpS, kc, sd.c_sh, sd.c_el, sd.c_wr, armWindow[0] - Math.trunc(0.2 * realFps), armWindow[1] + Math.trunc(0.15 * realFps), realFps);
+    const [v, at] = bestUpswing(sig(kpS), kc, sd.c_sh, sd.c_el, sd.c_wr, armWindow[0] - Math.trunc(0.2 * realFps), armWindow[1] + Math.trunc(0.15 * realFps), realFps);
     return v >= 2.5 ? at : sweep.peak - f0;
   };
   // user-edited events (absolute frame numbers) are fixed; the others are detected around them
@@ -781,14 +787,17 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   const edited = (Object.keys(fixed) as EventKey[]).sort();
 
   /** Events, world frame and camera view from the current labels, with the final skeleton. */
+  let brGuess: number | null = null;
   const locate = (P0: Arr3) => {
     let P = P0;
+    const fx: Partial<Record<EventKey, number>> = brGuess !== null ? { ...fixed, br: brGuess } : fixed;
+    const guessed = (e: Events) => { if (brGuess !== null) { e.method.br = "between_other_arm_tops"; e.confidence.br = 0.3; } return e; };
     const forwardHint = fwdHint(P);
     const kpStab = stabilise(kpS, mot, ref);
     const bodyPx = bodyHeightPx(kpS, kc);
-    let ev = detectEvents(kpS, kc, kpStab, P, side, up0, forwardHint, realFps, bodyPx, [sweepLo, sweepHi], anchorFor(side), fixed, true);
+    let ev = guessed(detectEvents(sig(kpS), kc, kpStab, P, side, up0, forwardHint, realFps, bodyPx, [sweepLo, sweepHi], anchorFor(side), fx, true));
     let wf = estimateWorldFrame(P, ev.ffc, ev.bfc, side.front_ankle, side.back_ankle, forwardHint, hintReliable);
-    ev = detectEvents(kpS, kc, kpStab, P, side, wf.up, wf.forward, realFps, bodyPx, [sweepLo, sweepHi], anchorFor(side), fixed, true);
+    ev = guessed(detectEvents(sig(kpS), kc, kpStab, P, side, wf.up, wf.forward, realFps, bodyPx, [sweepLo, sweepHi], anchorFor(side), fx, true));
     if (edited.length) {
       reconcileAutoEvents(ev, edited, T);
       checkEventOrder(ev, edited, f0, overrides.latest_events);
@@ -843,7 +852,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   const opposite = overrides.view === "behind" || shrinking ? "front_on" : overrides.view === "front_on" ? "behind" : null;
   if (opposite !== null && L.view.view === opposite) {
     kpS = kpSBeforeTuck; limbFlip = !limbFlip;
-    armsRaw = armsRaw.map((f) => COCO_FLIP.map((j) => f[j]));
+    armsRaw = armsRaw.map((f) => COCO_FLIP.map((j) => f[j])); kpR = kpR.map((f) => COCO_FLIP.map((j) => f[j]));
     kpM = kpM.map((f) => COCO_FLIP.map((j) => f[j])); lostM = lostM.map((f) => COCO_FLIP.map((j) => f[j]));
     kpS = kpS.map((f) => COCO_FLIP.map((j) => f[j]));
     kc = kc.map((f) => COCO_FLIP.map((j) => f[j]));
@@ -852,7 +861,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
     skel = reconstruct(X, h2d(seq), c2d(seq), height, realFps, { depthW });
     P = skel.joints;
     labelsSwapped = !labelsSwapped;
-    if (opts.bowling_arm === "auto") [arm, armConf, votes] = decideBowlingArm(kpS, kc, P, realFps, sweepSide, armWindow, true);
+    if (opts.bowling_arm === "auto") [arm, armConf, votes, , between] = decideBowlingArm(sig(kpS), kc, P, realFps, sweepSide, armWindow, true);
     else {
       // The arm and the view are separate facts. A bowling arm goes well above its shoulder around release: if after
       // the mirror the user's bowling arm never does and the other arm does, the detector had labelled the arms right
@@ -860,7 +869,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
       const lo = Math.max(0, armWindow[0]), hi = Math.min(T, armWindow[1] + 1);
       const top = (sd: ReturnType<typeof sideForArm>) => (hi > lo ? Math.max(...wristLift(kpS, sd.c_sh, sd.c_el, sd.c_wr).slice(lo, hi)) : 0);
       if (top(sideForArm(arm)) < 0.3 && top(sideForArm(arm === "right" ? "left" : "right")) > 0.8) {
-        kpS = kpS.map((f) => COCO_ARM_FLIP.map((j) => f[j])); limbFlip = !limbFlip;
+        kpS = kpS.map((f) => COCO_ARM_FLIP.map((j) => f[j])); limbFlip = !limbFlip; kpR = kpR.map((f) => COCO_ARM_FLIP.map((j) => f[j]));
         kpM = kpM.map((f) => COCO_ARM_FLIP.map((j) => f[j])); lostM = lostM.map((f) => COCO_ARM_FLIP.map((j) => f[j]));
         kc = kc.map((f) => COCO_ARM_FLIP.map((j) => f[j]));
         X = X.map((f) => H36M_ARM_FLIP.map((j) => f[j]));
@@ -872,6 +881,21 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
     side = sideForArm(arm);
     applyTuck();
     L = locate(P);
+  }
+  // The other arm reaches up before the release and is flung up behind after it. A release found outside those two
+  // moments is not the release: the bowling arm's own swing was not read (a blurred far arm, filmed from the side).
+  // The release is then put where it falls between the other arm's two tops on the clips that show both arms (0.38,
+  // 0.45 and 0.47 of the way on three real clips: 0.43), marked as an estimate, and the rest is found around it.
+  if (fixed.br === undefined && (brGuess = releaseBetween(between, L.ev.br, T)) !== null) L = locate(P);
+  // The non-bowling arm where the joints themselves say it cannot be (pose2d.armImplausible: a forearm far too long,
+  // or its wrist read onto the bowling arm between landing and release): placed like an arm the picture showed was
+  // not there, counted as an estimate, and the figure fitted to that. The bowling arm's joints are not touched.
+  {
+    const e = L.ev, imp = armImplausible(kpR, kc, arm === "right" ? 0 : 1, (e.bfc ?? e.br) - 1, e.br, (e.ft ?? T - 3) + 2, realFps);
+    const also = imp.long.map((v, t) => v || imp.copy[t]);
+    // (and the frames beside those that look the same fault, a little less plainly: one misreading, not an arm that flickers)
+    if (IMPL.grow) for (const step of [1, -1]) for (let t = step > 0 ? 1 : also.length - 2; t >= 0 && t < also.length; t += step) if (!also[t] && imp.like[t] && also[t - step]) also[t] = true;
+    if (also.some(Boolean)) { kpS = kpPre; applyTuck(also, imp.doubt, imp.fore > 0 ? imp.fore : Infinity); L = locate(P); }
   }
   const { ev, wf } = L;
   skel = L.sk; P = L.P;

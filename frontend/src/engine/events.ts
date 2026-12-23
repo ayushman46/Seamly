@@ -197,6 +197,42 @@ function plateauEnd(lift: Arr1, th: number, fps: number): number {
   return t;
 }
 
+/** A wrist up (or down) for one frame only: the frames either side of it agree with each other (within `agree` arm
+ * lengths of height) and it is `jump` arm lengths or more away from both. No arm does that, at any frame rate: at a
+ * bowling arm's release the wrist is above the shoulder for two frames or more even at 25 frames a second (67 of 67
+ * real clips). On heavily compressed video the model does misread a wrist this way, and one such frame scored as a
+ * complete up-and-over, moving the release 6 and 8 frames late on two clips and giving the wrong arm on a third.
+ * The wrist and its elbow are put back between their neighbours. Returns the joints and the frames mended. */
+export const SPIKE = { on: true, jump: 1.0, agree: 0.8, alone: true };
+export function mendWristSpikes(kp: Arr3, fps: number): [Arr3, number[]] {
+  const at: number[] = [];
+  if (!SPIKE.on || kp.length < 3) return [kp, at];
+  const out = kp.map((f) => f.map((p) => p.slice()));
+  for (const [sh, el, wr] of [[6, 8, 10], [5, 7, 9]]) {
+    const lift = wristLift(kp, sh, el, wr, fps);
+    const spike = (t: number): boolean => {
+      if (t < 1 || t >= kp.length - 1) return false;
+      const d1 = lift[t] - lift[t - 1], d2 = lift[t] - lift[t + 1];
+      return d1 * d2 > 0 && Math.min(Math.abs(d1), Math.abs(d2)) >= SPIKE.jump && Math.abs(lift[t - 1] - lift[t + 1]) <= SPIKE.agree;
+    };
+    for (let t = 1; t < kp.length - 1; t++) {
+      if (!spike(t)) continue;
+      // Three or more spikes on successive frames, a wrist that is up, down, up, down: putting each between its
+      // neighbours only turns the pattern over (a front arm held straight up for five frames at 25 a second, read up
+      // at two of them, came out up at one), and which readings are the true ones it does not say: left as read.
+      // (Two together are still both mended. Mending only the less sure of the two was tried: on a club clip it put
+      // the bowling arm right at one more frame and moved the release three frames early.)
+      let a = t, b = t; while (spike(a - 1)) a--; while (spike(b + 1)) b++;
+      if (SPIKE.alone && b - a >= 2) continue;
+      {
+        for (const j of [el, wr]) out[t][j] = [(kp[t - 1][j][0] + kp[t + 1][j][0]) / 2, (kp[t - 1][j][1] + kp[t + 1][j][1]) / 2];
+        at.push(t);
+      }
+    }
+  }
+  return [at.length ? out : kp, at];
+}
+
 /** How far a wrist's keypoint can be believed around frame t: 1 from a confidence of 0.5 up, 0.3 at 0.3 or less. */
 const wristTrust = (kc: Arr2, wr: number, t: number): number =>
   npClip((meanN(kc.slice(Math.max(0, t - 1), t + 2).map((r) => r[wr])) - 0.2) / 0.3, 0.3, 1);
@@ -226,9 +262,12 @@ export function bestUpswing(kp: Arr3, kc: Arr2, sh: number, el: number, wr: numb
   return [v, at];
 }
 
+/** The arm rules added 2026-12-23 (docs/ACCURACY.md), each switchable so the accuracy loop can measure it alone. */
+export const ARM_RULES = { again: true, againVote: 3, between: true, later: true, spin: true, level: true, firstClear: 1.0, oneScale: true, highPoint: true, floor: true };
+
 /** tuned: adds the `over_top` vote (the app uses it; the Python reference engine does not have it). */
 export function decideBowlingArm(kp: Arr3, kc: Arr2, P: Arr3, fps: number, sweepHint: string | null | undefined,
-  window: [number, number], tuned = false): [Arm, number, Record<string, number>, boolean] {
+  window: [number, number], tuned = false): [Arm, number, Record<string, number>, boolean, [number, number] | null] {
   let lo = Math.max(0, window[0]), hi = Math.min(kp.length, window[1]);
   if (hi - lo < 3) {   // degenerate window (very low fps / sweep at the clip edge)
     lo = Math.max(0, Math.min(lo, kp.length - 3));
@@ -240,28 +279,55 @@ export function decideBowlingArm(kp: Arr3, kc: Arr2, P: Arr3, fps: number, sweep
   // smaller pose model whose misread wrists made the bowling arm look faster than it is; read accurately, the front
   // arm of a bowler seen from behind is often as fast, and those cues then outvoted this one.)
   let clearTop = false;
+  let between: [number, number] | null = null;
   if (tuned) {
     // The bowling arm is the one that goes up and over: its wrist rises from below the shoulder to well above it
     // and falls away again, all within a third of a second. The front arm goes up and stays, or comes down
     // slowly; seen from in front or behind it can still sweep a wider arc than the bowling arm, which fooled the
     // other cues on real clips. A wrist the model could barely see counts for less.
     const best = (sh: number, el: number, wr: number) => bestUpswing(kp, kc, sh, el, wr, lo - Math.trunc(0.2 * fps), hi + Math.trunc(0.15 * fps), fps);
-    const [vr, tr] = best(6, 8, 10), [vl, tl] = best(5, 7, 9);
+    let [vr, tr] = best(6, 8, 10), [vl, tl] = best(5, 7, 9);
+    // An arm that is up and over again 0.35 to 0.8 s after its best top did not bowl: a bowling arm goes over once and
+    // is down by the bowler's knees after it. The front arm does this (it reaches up before the release and is flung
+    // up behind after it) when the bowling arm itself was never read: a blurred far arm, filmed from the side, had
+    // its wrist drawn at the hips throughout, and the front arm's reach was taken for the delivery at full
+    // confidence. Its up-and-over then counts for nothing, and the arm is left to the other cues at low confidence.
+    if (ARM_RULES.again) {
+      const again = (sh: number, el: number, wr: number, t: number): number => (t < 0 ? -1 : upswings(wristLift(kp, sh, el, wr, fps), 0, kp.length, fps)
+        .find(([, th, amp]) => th - t >= 0.35 * fps && th - t <= 0.8 * fps && amp >= 1.0 && upright(kp[th]) >= 0.5)?.[1] ?? -1);
+      const ar = again(6, 8, 10, tr), al = again(5, 7, 9, tl);
+      // (and it counts against that arm, as much as three of the other cues: with the bowling arm unread, every one
+      // of them follows the arm that moves. The release is then somewhere between this arm's two tops.)
+      if ((ar >= 0) !== (al >= 0) && ARM_RULES.againVote) { votes.came_back = ar >= 0 ? -1 : 1; between = ar >= 0 ? [tr, ar] : [tl, al]; }
+      if (ar >= 0) vr = 0;
+      if (al >= 0) vl = 0;
+    }
     overTop = Math.abs(vr - vl) > 0.5 ? npSign(vr - vl) : 0;
     // After the ball has gone, the other arm swings up behind the bowler, about 0.3 s after the release and often
     // as high and as fast (ten of the real test clips show it; one shows the front arm going over before the
     // release instead). So when both arms go over the top, one 0.15 to 0.45 s after the other, the first is the
     // bowling arm, and the other cues are read up to just after it, so the trailing arm's swing isn't in them.
-    // (The first must be a full one, 2.7 or more: a front arm reaching up before the release is weaker than that.)
-    if ((tr < tl ? vr : vl) >= 2.7 && Math.min(vr, vl) >= 2.0 && Math.abs(tr - tl) >= 0.15 * fps && Math.abs(tr - tl) <= 0.45 * fps) {
-      // (unless the first went over the top at well under half the speed of the second: that is the front arm
-      // reaching up before a spinner's release, not a bowling arm, which is at its fastest there)
+    // (The first must be a full one, 2.7 or more: a front arm reaching up before the release is weaker than that.
+    // And not when the later one is the stronger by 1.0 or more: a waist-up close-up from behind had the front arm's
+    // bump before the release pass for a full swing, at 2.84 against the bowling arm's 4.33.)
+    const [v1, v2] = tr < tl ? [vr, vl] : [vl, vr], first = tr < tl ? 1 : -1;
+    if (v1 >= 2.7 && Math.min(vr, vl) >= 2.0 && Math.abs(tr - tl) >= 0.15 * fps && Math.abs(tr - tl) <= 0.45 * fps && !(ARM_RULES.later && v2 - v1 >= 1.0)) {
       const topSpeed = (sh: number, wrj: number, t: number) => { const sp = armSpeed2d(kp, sh, wrj, fps), d = Math.round(0.05 * fps) + 1; return amaxN(sp.slice(Math.max(0, t - d), t + d)); };
       const w1 = tr < tl ? topSpeed(6, 10, tr) : topSpeed(5, 9, tl), w2 = tr < tl ? topSpeed(5, 9, tl) : topSpeed(6, 10, tr);
-      if (w1 < 0.4 * w2) overTop = tr < tl ? -1 : 1;
+      // (unless the first went over the top at well under half the speed of the second: that is the front arm
+      // reaching up before a spinner's release, not a bowling arm, which is at its fastest there. The second must
+      // then be about as strong a swing as the first: at 100 frames a second from in front, one jittery frame on
+      // the trailing wrist read as ten times the bowling arm's speed, with the bowling arm's swing far the stronger.)
+      if (w1 < 0.4 * w2 && (!ARM_RULES.spin || v2 >= v1 - 0.5)) overTop = -first;
+      // (two swings as strong as each other, the second the faster by a tenth or more: the up-and-over cannot say
+      // which bowled. A left-arm spinner's front arm went up first at 3.56 against the bowling arm's 3.54.)
+      else if (ARM_RULES.level && v1 - v2 < 0.5 && w2 >= 1.1 * w1) overTop = 0;
       else {
-        overTop = tr < tl ? 1 : -1;
+        overTop = first;
         hi = Math.max(lo + 3, Math.min(hi, Math.min(tr, tl) + Math.trunc(0.1 * fps) + 1));
+        // (and a first swing plainly the stronger settles it as it does for one arm alone: the speed cues, read in
+        // the short stretch left, were following a hidden front wrist that jumped about, and outvoted it)
+        if (v1 - v2 >= ARM_RULES.firstClear) clearTop = true;
       }
     } else if (Math.max(vr, vl) >= 2.7 && Math.abs(vr - vl) >= 1.5) clearTop = true;
   }
@@ -269,17 +335,36 @@ export function decideBowlingArm(kp: Arr3, kc: Arr2, P: Arr3, fps: number, sweep
   votes.speed_2d = npSign(npPercentile(wr, 90) - npPercentile(wl, 90));
   const lr = wristLift(kp, 6, 8, 10, tuned ? fps : 30).slice(lo, hi), ll = wristLift(kp, 5, 7, 9, tuned ? fps : 30).slice(lo, hi);
   // height reached while moving fast (the front arm is high early and slow; the bowling arm high & fast)
-  const mr = amaxN(wr) + 1e-6, ml = amaxN(wl) + 1e-6;
+  // (tuned: both arms against the faster arm's top speed. Each against its own made a slow front arm that is high
+  // count as "fast and high": this vote was wrong on 16 of 70 clips with the arm known, and is on 9 so.)
+  let mr = amaxN(wr) + 1e-6, ml = amaxN(wl) + 1e-6;
+  if (tuned && ARM_RULES.oneScale) mr = ml = Math.max(mr, ml);
   const fr = lr.map((v, i) => v * (wr[i] / mr)), fl = ll.map((v, i) => v * (wl[i] / ml));
   votes.fast_high_2d = npSign(amaxN(fr) - amaxN(fl));
   const w3r = armAngularSpeed(P, R_SH, R_WR, fps).slice(lo, hi), w3l = armAngularSpeed(P, L_SH, L_WR, fps).slice(lo, hi);
   votes.speed_3d = npSign(npPercentile(w3r, 90) - npPercentile(w3l, 90));
   if (sweepHint === "left" || sweepHint === "right") votes.sweep_2d = sweepHint === "right" ? 1.0 : -1.0;
   if (overTop !== null) votes.over_top = overTop;
-  const weights: Record<string, number> = { speed_2d: 1.0, fast_high_2d: 1.4, speed_3d: 0.6, sweep_2d: 1.0, over_top: clearTop ? 4.5 : 1.6 };
+  // With no up-and-over to go by (the clip starts with the arm already rising, or neither arm's swing is clearer
+  // than the other's), the arm whose wrist gets plainly higher above its shoulder around the delivery is the one.
+  if (overTop === 0 && ARM_RULES.highPoint) {
+    const hr = amaxN(lr), hl = amaxN(ll);
+    if (Math.max(hr, hl) >= 0.8 && Math.abs(hr - hl) >= 0.4) votes.high_point = npSign(hr - hl);
+  }
+  const weights: Record<string, number> = { speed_2d: 1.0, fast_high_2d: 1.4, speed_3d: 0.6, sweep_2d: 1.0, over_top: clearTop ? 4.5 : 1.6, high_point: 1.6, came_back: ARM_RULES.againVote };
   let s = 0, total = 0;
   for (const [k, v] of Object.entries(votes)) { s += weights[k] * v; total += weights[k]; }
-  return [s >= 0 ? "right" : "left", Math.abs(s) / total, votes, clearTop];
+  let conf = Math.abs(s) / total;
+  // (settled by a plain up-and-over: two near-tied speed cues on the other side do not make it a coin toss)
+  if (ARM_RULES.floor && clearTop && npSign(s) === overTop) conf = Math.max(conf, 0.75);
+  return [s >= 0 ? "right" : "left", conf, votes, clearTop, votes.came_back === (s >= 0 ? 1 : -1) ? between : null];
+}
+
+/** Where the release is put when the frame found for it (`br`) is outside the other arm's two tops (`between`, from
+ * decideBowlingArm): 0.43 of the way from the first to the second. Null when there is nothing to correct. */
+export function releaseBetween(between: [number, number] | null, br: number, T: number): number | null {
+  if (!between || !ARM_RULES.between || (br >= between[0] && br <= between[1])) return null;
+  return Math.trunc(npClip(Math.round(between[0] + 0.43 * (between[1] - between[0])), 0, T - 1));
 }
 
 const gauss = (dtMs: number, mu: number, sd: number): number => -0.5 * ((dtMs - mu) / sd) ** 2;
@@ -319,6 +404,9 @@ export function contactOnsets(speed: Arr1, lo: number, hi: number, thr: number, 
   }
   return dedup;
 }
+
+/** The event rules added 2026-12-23 (docs/ACCURACY.md), each switchable so the accuracy loop can measure it alone. */
+export const EVENT_RULES = { swing: true, fastTop: true, ankleSeen: true, ftFrom: 0.2 };
 
 /** fixed: events the user placed (window-relative frames). The remaining events are detected around them, so e.g.
  * moving back-foot contact re-searches front-foot contact after it instead of keeping a stale one. */
@@ -399,13 +487,29 @@ export function detectEvents(kp: Arr3, kc: Arr2, kpStab: Arr3, P: Arr3, side: Si
     tTop = argmaxBy(Math.max(0, tFast - 2), Math.min(T, tFast + 3), (t) => lift[t]);
   }
   let br = tTop;
-  if (fps >= 90 && fixed.br === undefined) {   // high frame rate: release sits just past vertical, where the arm is fastest
+  // high frame rate: release sits just past vertical, where the arm is fastest. (Only where the arm is seen to be
+  // fast at the top, at half its fastest during the rise or more: from behind the arm's turn in the picture is
+  // slowest at the top and quickening, so the fastest frame was always the last one looked at, a frame or two late.)
+  if (fps >= 90 && fixed.br === undefined && (!tuned || !EVENT_RULES.fastTop || w2[tTop] >= 0.5 * amaxN(w2.slice(Math.min(tLow, tTop), tTop + 1)))) {
     const span = Math.max(1, Math.trunc(round(0.012 * fps)));
     br = argmaxBy(tTop, Math.min(T, tTop + span + 1), (t) => w2[t]);
   }
   meth.br = "wrist_final_upswing_peak";
   conf.br = npClip(0.35 + 0.5 * meanN(kcAt(br - 1, br + 2, side.c_wr))
     + (lift[tLow] < 0 && 0 < lift[tTop] ? 0.15 : -0.15), 0.15, 0.95);
+  // How much of a swing it was: a release is a rise of 1.5 arm lengths or more and a fall of 1.4 within a quarter of
+  // a second (every real release read by eye has both). A man lifting a sweater over his head scored 0.95 as a
+  // release without this; less of a swing is less of a release, down to 0.3 of the confidence. Not judged where the
+  // clip ends inside that quarter second, or the user placed the release.
+  let swing: number | null = null;
+  const fallN = Math.max(2, Math.round(0.25 * fps));
+  if (tuned && fixed.br === undefined && tTop + fallN < T) {
+    // (the rise from the wrist's lowest in the 0.45 s before the top, not from the candidate's own low frame: a release
+    // found without a candidate, or whose rise began before the window, has no low frame worth the name)
+    const rise = lift[tTop] - aminN(lift.slice(Math.max(0, tTop - Math.round(0.45 * fps)), tTop + 1));
+    swing = npClip(Math.min(rise / 1.5, (lift[tTop] - aminN(lift.slice(tTop, tTop + fallN + 1))) / 1.4), 0.3, 1);
+    if (EVENT_RULES.swing) conf.br = Math.max(0.15, conf.br * swing);
+  }
 
   // ---------------- upper-arm horizontal: elbow rises through shoulder height ----------------
   const elRel = kp.map((f) => f[side.c_sh][1] - f[side.c_el][1]);   // >0 when elbow above shoulder
@@ -453,7 +557,11 @@ export function detectEvents(kp: Arr3, kc: Arr2, kpStab: Arr3, P: Arr3, side: Si
   let fLo = br - Math.trunc(0.35 * fps);
   const fHi = br - Math.max(1, Math.trunc(0.015 * fps)) + 1;
   if (fixed.bfc !== undefined) fLo = fixed.bfc + Math.max(1, Math.trunc(round(0.08 * fps)));   // front foot lands after the back foot
-  let ffcC = contactOnsets(spF, fLo, fHi, thr, still, fps);
+  // (a foot that stops counts only where its ankle was seen: with the feet below the picture the ankles are guessed,
+  // and a guess that stops moving is not a contact. Mean confidence over the frames of the stop, since a single
+  // low frame at a true contact is common.)
+  const seen = (c: [number, number][], j: number) => (tuned && EVENT_RULES.ankleSeen ? c.filter(([t]) => meanN(kcAt(t - 1, t + still + 1, j)) >= 0.3) : c);
+  let ffcC = seen(contactOnsets(spF, fLo, fHi, thr, still, fps), side.c_fan);
   // Zeni secondary cue: front ankle most anterior relative to pelvis (3D) - adds candidates for side views
   const fu = dot(forward, up);
   const fwd = unitK(forward.map((v, i) => v - up[i] * fu));
@@ -470,7 +578,7 @@ export function detectEvents(kp: Arr3, kc: Arr2, kpStab: Arr3, P: Arr3, side: Si
   for (const [f, sf] of ffcC) {
     const lp = 1.5 * gauss((br - f) * ms, ...FFC_BR_MS);
     const zeniF = f > 0 && frontRel[f] >= amaxN(frontRel.slice(Math.max(0, f - 2), f + 3)) - 0.03 ? 0.4 : 0.0;
-    let bfcC = contactOnsets(spB, f - Math.trunc(0.45 * fps), f - Math.max(1, Math.trunc(0.05 * fps)) + 1, thr, still, fps);
+    let bfcC = seen(contactOnsets(spB, f - Math.trunc(0.45 * fps), f - Math.max(1, Math.trunc(0.05 * fps)) + 1, thr, still, fps), side.c_ban);
     bfcC = [...bfcC, [Math.max(0, f - Math.trunc(round(BFC_FFC_MS[0] / ms))), 0.0]];
     if (fixed.bfc !== undefined) bfcC = [[fixed.bfc, 6.0]];
     for (const [b, sb] of bfcC) {
@@ -500,13 +608,15 @@ export function detectEvents(kp: Arr3, kc: Arr2, kpStab: Arr3, P: Arr3, side: Si
   if (meth.bfc === "timing_prior") conf.bfc = 0.2;
 
   // ---------------- follow-through: next back-foot contact after release ----------------
-  let ftC = contactOnsets(spB, br + Math.trunc(0.12 * fps), br + Math.trunc(0.9 * fps), thr, still, fps);
+  // (looked for from 0.2 s after the release when tuned, not 0.12: the back foot dragging through just after the
+  // release stalls for a frame or two there, and that was taken for the step)
+  let ftC = contactOnsets(spB, br + Math.trunc((tuned ? EVENT_RULES.ftFrom : 0.12) * fps), br + Math.trunc(0.9 * fps), thr, still, fps);
   let ft = ftC.length ? ftC[0][0] : Math.min(T - 1, br + Math.trunc(0.5 * fps));
   if (fixed.ft !== undefined) { ft = fixed.ft; ftC = [[fixed.ft, 6.0]]; }
   meth.ft = ftC.length ? "back_foot_recovery_step" : "fixed_offset";
   conf.ft = ftC.length ? 0.6 : 0.3;
   for (const k of Object.keys(fixed) as EventKey[]) { meth[k] = "user"; conf[k] = 1.0; }
-  return { bfc, ffc, uah, br, ft, confidence: conf, method: meth, bfcSettled: fixed.bfc === undefined ? bfcStill : bfc };
+  return { bfc, ffc, uah, br, ft, confidence: conf, method: meth, bfcSettled: fixed.bfc === undefined ? bfcStill : bfc, swing };
 }
 
 /** Anterior direction (horizontal) from the hip line: up x (R_hip - L_hip). */

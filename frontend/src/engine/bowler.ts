@@ -210,3 +210,30 @@ export function isDelivery(ts: TrackScore): boolean {
   const s = ts.sweep;
   return !!(s && s.sweep_deg >= 200 && s.peak_speed >= 450);
 }
+
+/** The ball is bowled before it is played. A batter lifting and swinging the bat turns the arms through as wide an
+ * arc as a bowler does, and can outscore the bowler; but the swing comes a fraction of a second after the release.
+ * So when a second person, in the picture at the same time, made a comparable arm sweep 0.25 to 1.2 s before the
+ * top-scoring one, that earlier person is the bowler and the top scorer is the batter. `list` is best first. */
+export function bowlerFirst(list: TrackScore[], stride: number, fps: number): TrackScore[] {
+  const top = list[0];
+  if (!top?.sweep) return list;
+  const earlier = list.find((d) => d !== top && !!d.sweep && d.shot === top.shot && d.track !== top.track && d.score >= 0.6 * top.score
+    && d.legs_visibility >= 0.5 && Math.min(d.last, top.last) - Math.max(d.first, top.first) >= 5 * stride
+    && top.sweep!.peak_frame - d.sweep.peak_frame >= 0.25 * fps && top.sweep!.peak_frame - d.sweep.peak_frame <= 1.2 * fps);
+  return earlier ? [earlier, ...list.filter((d) => d !== earlier)] : list;
+}
+
+/** (switch for the accuracy loop) */
+export const SELECT = { near: true };
+
+/** The deliveries, best first, with the bowler brought to the front by `bowlerFirst`. `scores` is everyone.
+ * The rule can also bring forward a bowler whose own sweep fell just short of a delivery's 200 degrees: on a heavily
+ * compressed broadcast clip the bowler read 185 degrees and the batter 241, so the bowler was not among the
+ * deliveries at all and the batter's shot was analysed. 150 degrees at a delivery's speed is enough here, since
+ * everything else the rule asks of the earlier person still has to hold. */
+export function bowlerLead(deliveries: TrackScore[], scores: TrackScore[], stride: number, fps: number): TrackScore[] {
+  const near = scores.filter((s) => !deliveries.includes(s) && !!s.sweep && s.sweep.sweep_deg >= 150 && s.sweep.peak_speed >= 450);
+  const lead = SELECT.near ? bowlerFirst([deliveries[0], ...near], stride, fps)[0] : deliveries[0];
+  return lead !== deliveries[0] ? [lead, ...deliveries] : bowlerFirst(deliveries, stride, fps);
+}

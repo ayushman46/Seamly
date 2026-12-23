@@ -58,6 +58,8 @@ export interface Events {
   method: Partial<Record<EventKey, string>>;
   /** the frame the back foot has stopped moving (bfc is its first touch, a little earlier); for measuring where it is */
   bfcSettled?: number | null;
+  /** how much of a full up-and-over the release was, 0.3 to 1 (null where it could not be judged) */
+  swing?: number | null;
 }
 
 export interface EventOut { frame: number; time: number; confidence: number; method: string; settled?: number }
