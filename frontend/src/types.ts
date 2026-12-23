@@ -21,6 +21,8 @@ export interface Metric {
   confidence: number;
   rating: Rating;
   reliability: "measured" | "estimate";
+  /** typical error of this reading from this camera side, in the value's unit (engine/metrics.ts MARGIN) */
+  margin?: number;
   note: string | null;
   needs_view: View[] | null;
   norm: string | null;

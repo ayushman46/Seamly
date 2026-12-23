@@ -302,6 +302,15 @@ export interface MetricOpts {
   tolerance?: number;
 }
 
+/** How far out each measurement was, on average, against rendered bowlers whose every angle is known (17 clips run
+ * through the shipped build, docs/ACCURACY.md §9v), by camera side. Shown beside the value as "± n": the typical
+ * error of the reading, not a guarantee. Only where it was measured; no entry, nothing shown. */
+export const MARGIN: Record<string, Partial<Record<View, number>>> = {
+  front_knee_ffc: { side_on: 8 }, front_knee_br: { side_on: 9 }, back_knee_bfc: { side_on: 2 },
+  trunk_forward_br: { side_on: 4 }, trunk_flexion_ffc_br: { side_on: 2 }, trunk_lateral_br: { behind: 4 },
+  stride_length_pct: { side_on: 3 }, release_height_pct: { side_on: 3, behind: 9 },
+};
+
 /** metrics._metric. Outside `needs` the value is kept as a rough 3D estimate but not rated, not scored and not
  * used for coaching priorities. */
 export function metric(key: string, label: string, value: number | null, o: MetricOpts = {}): MetricDict {
@@ -361,6 +370,8 @@ export function metric(key: string, label: string, value: number | null, o: Metr
   };
   if (extra && Object.keys(extra).length) Object.assign(d, extra);
   if (outside) d.estimate_3d = withheld;
+  const mg = view && view !== "oblique" ? MARGIN[key]?.[view] : undefined;
+  if (mg !== undefined && d.value !== null && d.reliability === "measured") d.margin = mg;
   if (d.value === null) {   // nothing measured: drop what was derived from the number
     for (const k of ["technique", "action_type", "metres", "flexion_after_ffc", "extension_to_br", "min_frame"]) delete d[k];
   }
@@ -469,6 +480,9 @@ export function legStaturePx(c: Ctx, t: number): number | null {
   return total / 0.491;
 }
 
+/** Switches of releaseHeight2d, so the accuracy loop can measure each alone. */
+export const REL_H = { stride: true, lostWrist: true };
+
 export function releaseHeight2d(c: Ctx): [number, string, number] | [null, null, null] {
   const s = c.side, br = c.ev.br, { kp, kc } = c;
   const lo = Math.max(0, br - 2), hi = Math.min(kp.length, br + 3);
@@ -480,8 +494,28 @@ export function releaseHeight2d(c: Ctx): [number, string, number] | [null, null,
   };
   const need = [s.c_sh, s.c_el, s.c_wr, s.c_fhip, s.c_fkn, s.c_fan];
   if (npMean(need.map((j) => kc[br][j])) < 0.35) return [null, null, null];
-  const armPx = seg(s.c_sh, s.c_el) + seg(s.c_el, s.c_wr);
-  const legPx = seg(s.c_fhip, s.c_fkn) + seg(s.c_fkn, s.c_fan);
+  let armPx = seg(s.c_sh, s.c_el) + seg(s.c_el, s.c_wr);
+  let legPx = seg(s.c_fhip, s.c_fkn) + seg(s.c_fkn, s.c_fan);
+  // Side-on the bowler stays the same size in the picture through the delivery stride, and his limbs swing in the
+  // picture's own plane: each bone is at its full length at some frame of the stride, seldom in the five frames round
+  // the release (the front leg is braced towards the camera's side, the arm bent a little out of the plane). So each
+  // bone is taken at its longest from back-foot landing to just after the release, and the leg is the longer of the
+  // two. Against rendered bowlers with every length known the body's height in the picture came out 12% short, and
+  // the release 10 points of height too high, from the five frames alone. Not from in front or behind: there the
+  // bowler grows or shrinks through the stride, and the longest bone is only the nearest.
+  if (REL_H.stride && c.view === "side_on") {
+    const from = Math.max(0, Math.min(lo, c.ev.bfc ?? br - Math.round(0.35 * c.fps))), to = hi;
+    const far = (a: number, b: number): number => {
+      const lens: number[] = [];
+      for (let t = from; t < to; t++) if (Math.min(kc[t][a], kc[t][b]) > 0.5) lens.push(vnorm(vsub(kp[t][a], kp[t][b])));
+      // (the second longest: one misread frame should not set a bone's length)
+      lens.sort((p, q) => q - p);
+      return lens.length >= 4 ? lens[1] : NaN;
+    };
+    const orKeep = (v: number, was: number) => (Number.isFinite(v) ? Math.max(v, was) : was);
+    armPx = orKeep(far(s.c_sh, s.c_el) + far(s.c_el, s.c_wr), armPx);
+    legPx = orKeep(Math.max(far(11, 13) + far(13, 15), far(12, 14) + far(14, 16)), legPx);
+  }
   // the trunk (mid-shoulder to mid-hip = 0.288 H) averages both shoulders and both hips; side-on only, as its forward
   // lean at release runs along the camera axis from behind or in front and foreshortens it
   const trunks: number[] = [];
@@ -497,12 +531,21 @@ export function releaseHeight2d(c: Ctx): [number, string, number] | [null, null,
   // three independent scales: the median ignores the one a misplaced keypoint distorts (the shoulder drifting as the
   // arm passes over the head lengthens the arm); with fewer, the longest, as foreshortening only shortens segments
   const staturePx = est.length === 3 ? npMedian(est) : est.reduce(pyMax);
-  const handY = kp[br][s.c_wr][1] + (kp[br][s.c_wr][1] - kp[br][s.c_el][1]) * 0.25;   // ball sits beyond the wrist
+  let handY = kp[br][s.c_wr][1] + (kp[br][s.c_wr][1] - kp[br][s.c_el][1]) * 0.25;   // ball sits beyond the wrist
+  // A forearm under 0.6 of its own length at the release frame is a wrist the model lost in the blur and put on the
+  // elbow (14 px for a 76 px forearm on a club clip, which read the release 8 points of height low). The bowling arm
+  // is straight at release, so the hand is then put along the upper arm's line, a forearm and a quarter past the elbow.
+  const foreRef = seg(s.c_el, s.c_wr), foreBr = vnorm(vsub(kp[br][s.c_wr], kp[br][s.c_el])), upper = vsub(kp[br][s.c_el], kp[br][s.c_sh]);
+  let handRebuilt = false;
+  if (REL_H.lostWrist && Number.isFinite(foreRef) && foreBr < 0.6 * foreRef && vnorm(upper) > 0.5 * foreRef && kc[br][s.c_el] > 0.3 && kc[br][s.c_sh] > 0.3) {
+    handY = kp[br][s.c_el][1] + (upper[1] / vnorm(upper)) * foreRef * 1.25;
+    handRebuilt = true;
+  }
   const groundY = kp[br][s.c_fan][1] + ANKLE_HEIGHT_FRAC * staturePx;
   const pct = (100.0 * (groundY - handY)) / Math.max(staturePx, 1e-6);
   if (!(60 <= pct && pct <= 140)) return [null, null, null];
   const agree = est.length >= 2 ? est.reduce(pyMin) / est.reduce(pyMax) : 0.6;
-  return [pct, "2d", 0.5 + 0.3 * agree];
+  return [pct, "2d", (0.5 + 0.3 * agree) * (handRebuilt ? 0.8 : 1)];
 }
 
 export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
@@ -720,8 +763,7 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
   metrics.push(metric("release_height_pct", "Release height", relH, {
     event: "br", source: rhSrc as string, confidence: (rhConf as number) * conf2d(c, br, [s.c_wr, s.c_fan]),
     explain: "Height of the ball at release as a percentage of your height "
-      + `(~${pyFormat((relH * H) / 100, 2)} m for a stature of ${pyFormat(H, 2)} m). Single-camera `
-      + "precision is about ± 8 points.",
+      + `(~${pyFormat((relH * H) / 100, 2)} m for a stature of ${pyFormat(H, 2)} m).`,
     extra: rhExtra, needs: SQUARE, view: gate }));
   // arm slot: angle of shoulder->wrist from vertical in the frontal plane
   let slot: number, ssrc: string, sconf: number;
@@ -779,5 +821,7 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
       }
     }
   }
+  // (a reading marked down to an estimate after it was made carries no typical error: that was measured on readings that stood)
+  for (const m of metrics) if (m.margin !== undefined && (m.value === null || m.reliability !== "measured")) delete m.margin;
   return { metrics, series: ts };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compute, pyFormat, pyRound, type Ctx } from "../src/engine/metrics";
+import { MARGIN, REL_H, compute, pyFormat, pyRound, releaseHeight2d, type Ctx } from "../src/engine/metrics";
 import { FIXTURES, loadFixture } from "./fixtures";
 import { deepDiff } from "./pyparity";
 
@@ -18,9 +18,19 @@ describe("metrics.compute parity with the Python pipeline", () => {
   for (const name of FIXTURES) {
     it(name, () => {
       const call = loadFixture(name).calls.compute[0];
-      const out = compute(call.args.ctx as Ctx);
+      // Three things the app does that the Python reference does not, set aside here and tested below: the body's size
+      // for the release height taken over the whole stride, the typical error carried by each reading, and the
+      // release height's note no longer quoting one precision for every camera side.
+      REL_H.stride = false; REL_H.lostWrist = false;
+      let out: ReturnType<typeof compute>;
+      try { out = compute(call.args.ctx as Ctx); } finally { REL_H.stride = true; REL_H.lostWrist = true; }
+      const asPython = out.metrics.map((m) => {
+        const { margin: _margin, ...rest } = m as Record<string, unknown>;
+        if (rest.key === "release_height_pct" && typeof rest.explain === "string") rest.explain = rest.explain.replace(/\.$/, ". Single-camera precision is about ± 8 points.");
+        return rest;
+      });
       // metrics: exact keys/order/text, numbers within 1e-6
-      expect(deepDiff(out.metrics, call.out.metrics)).toEqual([]);
+      expect(deepDiff(asPython, call.out.metrics)).toEqual([]);
       // series: the fixture's inputs are stored rounded to 7 decimals, which moves a handful of values across a
       // 0.01 rounding boundary (Python itself reproduces those same flips when re-run on the stored inputs)
       const flips = deepDiff(out.series, call.out.series, 1e-6);
@@ -28,6 +38,45 @@ describe("metrics.compute parity with the Python pipeline", () => {
       expect(flips.length).toBeLessThanOrEqual(8);
     });
   }
+});
+
+describe("what the app adds to the reference", () => {
+  it("gives a measured reading its typical error for the camera side, and an unmeasured one none", () => {
+    for (const name of FIXTURES) {
+      const ctx = loadFixture(name).calls.compute[0].args.ctx as Ctx;
+      for (const m of compute(ctx).metrics) {
+        const want = m.value !== null && m.reliability === "measured" && !ctx.oblique ? MARGIN[m.key]?.[ctx.view] : undefined;
+        expect([name, m.key, m.margin]).toEqual([name, m.key, want]);
+      }
+    }
+  });
+  const relH = (ctx: Ctx, stride: boolean, lostWrist: boolean): number | null => {
+    Object.assign(REL_H, { stride, lostWrist });
+    try { return releaseHeight2d(ctx)[0]; } finally { Object.assign(REL_H, { stride: true, lostWrist: true }); }
+  };
+  it("sizes a side-on bowler from each bone at its longest over the stride, so a release height never rises", () => {
+    let seen = 0;
+    for (const name of FIXTURES) {
+      const ctx = loadFixture(name).calls.compute[0].args.ctx as Ctx;
+      const now = relH(ctx, true, false), was = relH(ctx, false, false);
+      if (now === null || was === null) continue;
+      if (ctx.view === "side_on") { expect(now).toBeLessThanOrEqual(was + 1e-9); seen++; } else expect(now).toBe(was);
+    }
+    expect(seen).toBeGreaterThan(0);
+  });
+  it("rebuilds the hand from the straight arm when the wrist was put on the elbow at release, and only then", () => {
+    let rebuilt = 0;
+    for (const name of FIXTURES) {
+      const ctx = loadFixture(name).calls.compute[0].args.ctx as Ctx;
+      const s = ctx.side, br = ctx.ev.br, d = (t: number) => Math.hypot(ctx.kp[t][s.c_wr][0] - ctx.kp[t][s.c_el][0], ctx.kp[t][s.c_wr][1] - ctx.kp[t][s.c_el][1]);
+      const near = [-2, -1, 0, 1, 2].map((k) => br + k).filter((t) => t >= 0 && t < ctx.kp.length);
+      const lost = d(br) < 0.6 * Math.max(...near.map(d));
+      const now = relH(ctx, true, true), was = relH(ctx, true, false);
+      if (now === null || was === null) continue;
+      if (lost) { expect(now).toBeGreaterThan(was); rebuilt++; } else expect(now).toBe(was);
+    }
+    expect(rebuilt).toBeGreaterThan(0);   // the club clip filmed side-on: forearm a fifth of its length at the release frame
+  });
 });
 
 describe("the body leaving the picture", () => {

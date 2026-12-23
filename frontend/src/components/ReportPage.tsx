@@ -120,7 +120,7 @@ export default function ReportPage({ id, go }: { id: string; go: (to: string) =>
             {measured.map((m) => (
               <tr key={m.key}>
                 <td>{m.label}{m.technique ? ` (${m.technique}${TECHNIQUE_HELP[m.technique] ? `: ${TECHNIQUE_HELP[m.technique]}` : ""})` : m.action_type ? ` (${m.action_type})` : ""}</td>
-                <td>{fmt(m.value, 0)}{unitLabel(m.unit)}</td>
+                <td>{fmt(m.value, 0)}{unitLabel(m.unit)}{m.margin !== undefined ? ` ± ${m.margin}` : ""}</td>
                 <td className={`rp-${m.rating}`}>{RATING_LABEL[m.rating]}</td>
                 <td className="rp-ref">{m.norm}{m.ref ? ` — ${m.ref}` : ""}</td>
               </tr>

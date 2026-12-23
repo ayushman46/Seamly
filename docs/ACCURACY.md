@@ -9,13 +9,13 @@ results, and `frontend/tests/pace_sim.test.ts` checks ball speed against simulat
 |---|---|---|
 | Ball release frame | Synthetic: 2 ms mean (worst 17 ms). Real clips: within one frame of the frame picked by eye on 22 of 23 (§9h) | Timing and anchoring every other measurement |
 | Foot contacts | 15–16 ms mean (worst 33 ms, one frame at 30 fps) | Stride timings |
-| Front knee at landing | 1.0° mean (worst 3.7°) | Braced vs bent |
-| Front knee at release | 3.5° mean (worst 8.3°) | Braced vs bent; not differences under ~5° |
-| Trunk lean at release / trunk flexion | 2.1° / 2.2° mean (worst 3.7° / 4.6°) | Yes |
+| Front knee at landing | 7.6° mean (worst 9.0°), read too straight on the rendered figure (§9v) | Braced vs bent; not differences under ~10° |
+| Front knee at release | 8.9° mean (worst 14.1°), read too straight (§9v) | Braced vs bent; not differences under ~10° |
+| Trunk lean at release / trunk flexion | 4.3° / 1.4° mean (worst 6.9° / 3.2°) | Yes |
 | Side-bend at release (from behind) | 2.6° mean (worst 5.9°), when the view is read correctly | Yes, but see the front/back caveat |
-| Stride length | 3.3 points of height mean (worst 6.4) | Yes |
-| Release height | 7.4 points of height mean (worst 13.7) | Rough guide only |
-| Back knee at back-foot contact | 7.7° mean, read low (worst 9.1°) | Rough guide only |
+| Stride length | 2.5 points of height mean (worst 7.7) | Yes |
+| Release height | Side-on 2.5 points of height mean (worst 4.1); from behind 8.9 (worst 12.8) (§9v) | Side-on yes; from behind a rough guide (in metres on the pitch, §9l) |
+| Back knee at back-foot contact | 1.8° mean (worst 5.7°) | Yes |
 | 3D skeleton | 105 mm per joint (PA-MPJPE) side-on, 238 mm from behind | Visualisation, not measurement |
 | 3D body mesh | 9–12 cm mean surface error side-on, 20–28 cm from behind | Visualisation, not measurement |
 | Ball speed | Median 3–6 km/h, 95% within 8–20 km/h depending on frame rate; the stated range holds the true speed 92–100% of the time (simulated) | An estimate with an honest range, not a radar |
@@ -1280,6 +1280,57 @@ the stand-in is no better than what the model drew; bumrah's follow-through, two
 **Not fixed.** The five mirrored rendered figures; low-quality eedy and et60 releases; a hidden arm's stand-in is an
 estimate and is drawn as one. The flag rules' thresholds were chosen on the audited frames, so their score there is
 in-sample.
+
+## 9v. Every body measurement re-scored on the shipped build, and release height fixed (2026-12-23)
+
+The error figures in the table at the top dated from October, two pose models and one 3D lifter ago. The 17 rendered
+bowlers with every angle known (11 side-on, 6 from behind, 30 to 240 fps) were run through the shipped build in
+Chrome, hands off, and their fresh model output kept so the rules can be replayed against truth in a minute
+(`_local/loop/mine_bench.test.ts`, `benchscore.py`; the replay gives the browser's numbers exactly).
+
+Side-on, mean absolute error (worst), 11 clips:
+
+| Measurement | Before | After | Note |
+|---|---|---|---|
+| Release height, % of height | 9.8 (13.0) | 2.5 (4.1) | fixed, below |
+| Front knee at landing | 7.6° (9.0°) | same | read too straight, see below |
+| Front knee at release | 8.9° (14.1°) | same | read too straight |
+| Back knee at back-foot landing | 1.8° (5.7°) | same | |
+| Trunk lean at release | 4.3° (6.9°) | same | read 4° upright |
+| Trunk flexion, landing to release | 1.4° (3.2°) | same | |
+| Stride, % of height | 2.5 (7.7) | same | |
+| Release frame | 1 ms (12 ms) | same | |
+| Foot landings | 16 ms (33 ms), early | same | one frame at 60 fps |
+
+From behind (5 clips read as from behind): side-bend 3.6° (6.2°); release height 8.9 points (12.8), unchanged.
+
+**Release height, side-on.** The body's height in the picture was taken from the arm, front leg and trunk in the
+five frames round the release, where the braced front leg and the arm are a little out of the picture's plane: 12%
+short, so the hand read 10 points of height too high. Each bone is now taken at its second-longest reading from
+back-foot landing to just after the release, and the leg is the longer of the two. The height that gives agrees with
+the figure's nose-to-ankle height when upright (366 px against 364), which the rule does not use. From in front or
+behind the bowler changes size through the stride, so nothing is changed there; taking the straighter leg did not help.
+
+**A wrist lost at the release frame.** On a real club clip filmed side-on the model put the bowling wrist on the
+elbow at the release frame (forearm 14 px for 76), and the release read 97% of height with the hand plainly above the
+head. A forearm under 0.6 of its own length at release is now rebuilt along the upper arm's line (the arm is straight
+at release). That clip reads 113%; two broadcast clips from behind go from 89 to 100 and 89 to 98; no rendered clip
+changes.
+
+**The front knee reads 8 to 14° too straight on the rendered figure, and this was not corrected.** Frame by frame the
+back knee is within 1 to 4°; the front leg is out by a steady 9 to 14°. Projecting the true joints into the picture
+puts the far hip about 9 cm from where the model draws it, relative to its own knee and ankle. The figure's pelvis
+stays square to the camera through the stride; a real bowler's opens towards the batter, which moves the far hip the
+way the model draws it. So the figure may overstate this error for real people, and a correction fitted to it would
+be fitted to the figure. Using the near hip, the mid hip, or the hip-to-ankle distance for the angle all did worse or
+no better. Without knee angles measured on real bowlers this stays as it is, with its error shown.
+
+**Each reading now carries its typical error** (`metrics.MARGIN`, shown as "± n" beside the value and in the
+report): the mean error above for that measurement and camera side, only where it was measured, and not on a reading
+marked as an estimate.
+
+**Still wrong on the rendered figures:** one clip from behind with a 45° side-bend is read as from in front, with the
+release height 29 points out (the faceless figure, §5; no real clip from behind has done this).
 
 ## 10. Still to do
 
