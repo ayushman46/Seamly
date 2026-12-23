@@ -24,6 +24,7 @@ import { exportMesh, worldToThree } from "./body";
 import { COCO_FLIP, COCO_NAMES, H36M_FLIP, H36M_NAMES, H36M_PARENTS, PELVIS, eventsAsDict, sideForArm, toWorld,
   worldFrameDict, type Arm, type EventKey, type Events, type ViewInfo } from "./types";
 import { round } from "./util";
+import { LIMB_ON, armsOnBackground, greyOf, tuckHidden, type Grey, type Witness } from "./limbseen";
 
 export const STAGES: [string, string, number][] = [
   ["probe", "Loading models & reading video", 0.08],
@@ -88,6 +89,9 @@ class Progress {
 /** Everything Stage B needs (the browser counterpart of stage_a.npz + stage_a.json). */
 export interface StageA {
   X: Arr3; X_alt?: Arr3; seq: Arr3; kp: Arr3; kp_s: Arr3; kc: Arr2; motions: number[][][]; bbox: Arr2; timestamps: number[];
+  /** Per frame: the share of each arm segment that lies on plain background in the picture (engine/limbseen.ts):
+   *  left upper arm, left forearm, right upper arm, right forearm; -1 where it could not be told. */
+  limb_bg?: number[][];
   /** Per frame of the window: the crop model's nine extra points (head top, neck, mid-hip, big toes, small toes, heels;
    * left before right) as [x, y, confidence] in video pixels, unsmoothed; null where the bowler was not read. */
   feet?: (number[][] | null)[];
@@ -471,6 +475,11 @@ async function stageA(src: FrameSource, opts: Options, models: Models, prog: Pro
   let prevSig: Signature | null = null;
   if (f0 > 0) { await src.seek(f0 - 1); prevSig = signature(sigc, src.video, W, H); }
   const nWin = f1 - f0;
+  // the picture itself, kept small and grey, to check afterwards that an arm the model drew is really there
+  // (engine/limbseen.ts): a dozen whole frames across the clip, and each frame's surroundings of the bowler
+  const gs = Math.min(1, 720 / Math.max(W, H)), gcan = canvas(Math.max(8, Math.round(W * gs)), Math.max(8, Math.round(H * gs)));
+  const gctx = gcan.getContext("2d", { willReadFrequently: true })!;
+  const witnessEvery = Math.max(1, Math.floor(nWin / 12)), witnesses: Witness[] = [], crops: (Grey | null)[] = [];
   for (let fr = f0; fr < f1; fr++) {
     if (abort?.aborted) throw new AnalysisError("Analysis cancelled.");
     let tc = performance.now();
@@ -486,6 +495,16 @@ async function stageA(src: FrameSource, opts: Options, models: Models, prog: Pro
     pendingJpeg.push(jpegAsync(disp, FRAME_JPEG_QUALITY).then((jp) => { if (onFrame) onFrame(fr, jp); else frames.set(fr, jp); }));
     tc = clock("joints: jpeg", tc);
     const b = boxes.get(fr);
+    {
+      gctx.drawImage(v, 0, 0, gcan.width, gcan.height);
+      if ((fr - f0) % witnessEvery === 0) witnesses.push({ g: greyOf(gctx.getImageData(0, 0, gcan.width, gcan.height).data, gcan.width, gcan.height, 0, 0, gs), box: b ? b.slice(0, 4) : null, frame: fr - f0 });
+      if (b) {
+        const bw = b[2] - b[0], bh = b[3] - b[1];
+        const x0 = Math.max(0, Math.floor((b[0] - 0.5 * bw) * gs)), y0 = Math.max(0, Math.floor((b[1] - 0.35 * bh) * gs));
+        const x1 = Math.min(gcan.width, Math.ceil((b[2] + 0.5 * bw) * gs)), y1 = Math.min(gcan.height, Math.ceil((b[3] + 0.2 * bh) * gs));
+        crops.push(x1 - x0 > 4 && y1 - y0 > 4 ? greyOf(gctx.getImageData(x0, y0, x1 - x0, y1 - y0).data, x1 - x0, y1 - y0, x0, y0, gs) : null);
+      } else crops.push(null);
+    }
     const rp = b ? await models.pose.refineCrop(v, W, H, b, fr) : null, vis = seen.get(fr);
     clock("joints: crop model", tc);
     if (rp && dbgRaw) rawRefined.push({ frame: fr, kps: rp.kps.map((p) => [...p]), kcs: [...rp.kcs], extra: rp.extra ?? null });
@@ -529,8 +548,10 @@ async function stageA(src: FrameSource, opts: Options, models: Models, prog: Pro
   const bbox = [];
   for (let fr = f0; fr < f1; fr++) bbox.push(boxes.get(fr) ?? [NaN, NaN, NaN, NaN]);
   const meanKc = kc.flat().reduce((a, b) => a + b, 0) / Math.max(1, kc.length * 17);
+  let limbBg: number[][] | undefined;
+  try { limbBg = armsOnBackground(kpS, crops.slice(0, kpS.length), witnesses.filter((w) => w.frame < kpS.length), mot, bbox); } catch { limbBg = undefined; }
   const stageA: StageA = {
-    X, X_alt, seq, kp, kp_s: kpS, kc, motions: mot, bbox, timestamps: info.timestamps, feet,
+    X, X_alt, seq, kp, kp_s: kpS, kc, motions: mot, bbox, timestamps: info.timestamps, feet, ...(limbBg ? { limb_bg: limbBg } : {}),
     meta: {
       version: 3, video: videoInfoDict(info), analysis_window: { start: f0, end: f1 }, display_scale: ds, fps: info.fps,
       options: opts, bowler: { track: chosen.track, shot: chosen.shot, score: trackScoreDict(chosen) },
@@ -700,6 +721,20 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
       labelsSwapped = true;
     }
   }
+  // The non-bowling arm where the picture shows it is not where the model drew it (engine/limbseen.ts): tucked
+  // against the body, and counted as an estimate from here on. `limbFlip`: the arms' labels are the other way round
+  // from stage A's.
+  let limbFlip = labelsSwapped;
+  const kpSBeforeTuck = kpS;
+  let hidNB: boolean[] | null = null;
+  const applyTuck = () => {
+    hidNB = null;
+    if (!LIMB_ON.on || !A.limb_bg || A.limb_bg.length !== kpS.length) return;
+    const cols = limbFlip ? A.limb_bg.map((r) => [r[2], r[3], r[0], r[1]]) : A.limb_bg;
+    kpS = kpS.map((f) => f.map((q) => q.slice()));
+    hidNB = tuckHidden(kpS, cols, arm === "right" ? 0 : 1, realFps);
+  };
+  applyTuck();
   // (one-frame misreadings mended as stage A now does, for analyses whose stage A was made before it did; the same
   // left/right labels as the smoothed joints)
   const armsRaw0 = fixArmGlitches(A.kp, A.kc, realFps);
@@ -780,6 +815,11 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
         const cj = side.c_wr === 10 ? [7, 9] : [8, 10], hj = side.c_wr === 10 ? [12, 13] : [15, 16];
         for (let t = 0; t < T; t++) cj.forEach((j, q) => { if (lostM[t][j]) { s2[t][hj[q]] = [kpM[t][j][0], kpM[t][j][1]]; c2[t][hj[q]] = Math.max(c2[t][hj[q]], MEND.figConf); } });
       }
+      if (hidNB) {
+        // (and where the picture showed the non-bowling arm was not where it was drawn: fitted to where it was tucked)
+        const cj = side.c_wr === 10 ? [7, 9] : [8, 10], hj = side.c_wr === 10 ? [12, 13] : [15, 16], hn: boolean[] = hidNB;
+        for (let t = 0; t < T; t++) if (hn[t]) cj.forEach((j, q) => { s2[t][hj[q]] = [kpS[t][j][0], kpS[t][j][1]]; c2[t][hj[q]] = Math.max(c2[t][hj[q]], MEND.figConf); });
+      }
       sk = reconstruct(X, s2, c2, height, realFps, { depthW,
         priors: [[stance, side.front_knee, side.front_ankle, fwd, -0.03], [stance, PELVIS, side.front_ankle, fwd, 0.05]] });
       P = sk.joints;
@@ -802,6 +842,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   const shrinking = overrides.view === undefined && L.view.view === "front_on" && (sizeTrend(kpS, kc, sweepHi, realFps) ?? 0) <= -30;
   const opposite = overrides.view === "behind" || shrinking ? "front_on" : overrides.view === "front_on" ? "behind" : null;
   if (opposite !== null && L.view.view === opposite) {
+    kpS = kpSBeforeTuck; limbFlip = !limbFlip;
     armsRaw = armsRaw.map((f) => COCO_FLIP.map((j) => f[j]));
     kpM = kpM.map((f) => COCO_FLIP.map((j) => f[j])); lostM = lostM.map((f) => COCO_FLIP.map((j) => f[j]));
     kpS = kpS.map((f) => COCO_FLIP.map((j) => f[j]));
@@ -819,7 +860,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
       const lo = Math.max(0, armWindow[0]), hi = Math.min(T, armWindow[1] + 1);
       const top = (sd: ReturnType<typeof sideForArm>) => (hi > lo ? Math.max(...wristLift(kpS, sd.c_sh, sd.c_el, sd.c_wr).slice(lo, hi)) : 0);
       if (top(sideForArm(arm)) < 0.3 && top(sideForArm(arm === "right" ? "left" : "right")) > 0.8) {
-        kpS = kpS.map((f) => COCO_ARM_FLIP.map((j) => f[j]));
+        kpS = kpS.map((f) => COCO_ARM_FLIP.map((j) => f[j])); limbFlip = !limbFlip;
         kpM = kpM.map((f) => COCO_ARM_FLIP.map((j) => f[j])); lostM = lostM.map((f) => COCO_ARM_FLIP.map((j) => f[j]));
         kc = kc.map((f) => COCO_ARM_FLIP.map((j) => f[j]));
         X = X.map((f) => H36M_ARM_FLIP.map((j) => f[j]));
@@ -829,13 +870,15 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
       }
     }
     side = sideForArm(arm);
+    applyTuck();
     L = locate(P);
   }
   const { ev, wf } = L;
   skel = L.sk; P = L.P;
   // the non-bowling arm where the model lost it: carried across (see above). `armLost`: those frames, elbow and wrist.
   const nb = arm === "right" ? [7, 9] : [8, 10];
-  const armLost = lostM.map((f) => nb.map((j) => f[j]));
+  const hidEnd = hidNB as boolean[] | null;
+  const armLost = lostM.map((f, t) => nb.map((j) => f[j] || !!hidEnd?.[t]));
   if (traced) {
     const take = [...nb, ...(ARMNET.bowlElbow ? [side.c_el] : []), ...(ARMNET.bowlWrist ? [side.c_wr] : [])];
     kpS = kpS.map((f, t) => f.map((p, j) => (take.includes(j) ? kpM[t][j] : p)));
@@ -923,6 +966,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
     // the release is measured from these, because smoothing flattens and delays the top of a fast arm
     // frames where the non-bowling arm's elbow / wrist was not seen and is carried across from where it was (0/1 pairs)
     arm_lost: armLost.map((f) => [f[0] ? 1 : 0, f[1] ? 1 : 0]),
+    ...(hidEnd && hidEnd.some(Boolean) ? { arm_tucked: hidEnd.map((v) => (v ? 1 : 0)) } : {}),
     arm_tracer: !!traced,
     looks_like_delivery: looksLikeDelivery,
     arms_raw: armsRaw.map((fr) => [7, 8, 9, 10].map((j) => [round(fr[j][0] * ds, 1), round(fr[j][1] * ds, 1)])),

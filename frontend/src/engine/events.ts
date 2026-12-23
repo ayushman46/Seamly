@@ -162,12 +162,16 @@ export function wristLift(kp: Arr3, sh: number, el: number, wr: number, fps = 30
  * rise, fall after the top] in arm lengths. The fall is measured over the next 0.15 s. */
 export function upswings(lift: Arr1, lo: number, hi: number, fps: number): [number, number, number, number][] {
   const T = lift.length, riseWin = Math.max(3, Math.trunc(0.3 * fps)), out: [number, number, number, number][] = [];
-  for (let tl = Math.max(1, lo); tl < Math.min(T - 1, hi); tl++) {
+  // (where the wrist tops out is what has to be between the two frames: a rise that began before `lo` and tops out
+  // after it is as much in the window as any. A phone clip's first scan put its window two frames after the top of
+  // the bowling arm's swing, and with the rise's start asked for inside it the delivery itself was thrown away.)
+  for (let tl = Math.max(1, lo - riseWin); tl < Math.min(T - 1, hi); tl++) {
     if (lift[tl] > -0.15 || lift[tl] > lift[tl - 1] || lift[tl] > lift[tl + 1]) continue;
     let th = tl;
     for (let t = tl + 1; t < Math.min(T, tl + riseWin + 1); t++) if (lift[t] > lift[th]) th = t;
     if (lift[th] < 0.3) continue;
     th = plateauEnd(lift, th, fps);
+    if (tl < lo && th < lo) continue;
     const after = lift.slice(th, Math.min(T, th + Math.max(2, Math.trunc(0.15 * fps))));
     out.push([tl, th, lift[th] - lift[tl], after.length ? lift[th] - aminN(after) : 0]);
   }
@@ -211,7 +215,12 @@ export function bestUpswing(kp: Arr3, kc: Arr2, sh: number, el: number, wr: numb
   let v = 0, at = -1;
   for (const [, th, amp, fall] of upswings(lift, lo, hi, fps)) {
     if (upright(kp[th]) < 0.5) continue;
-    const c = wristTrust(kc, wr, th) * (Math.min(amp, 2.5) + Math.min(fall, 2.0));
+    // One hand read twice: with an arm hidden behind the body the model can put its wrist on the other arm's for a
+    // frame or two, which reads as this arm shooting up. A top where the two wrists sit on each other counts for half.
+    const p = kp[th], other = wr === 10 ? 9 : 10;
+    const armLen = norm2(p[el][0] - p[sh][0], p[el][1] - p[sh][1]) + norm2(p[wr][0] - p[el][0], p[wr][1] - p[el][1]);
+    const twice = norm2(p[wr][0] - p[other][0], p[wr][1] - p[other][1]) < 0.2 * Math.max(armLen, 1) ? 0.5 : 1;
+    const c = twice * wristTrust(kc, wr, th) * (Math.min(amp, 2.5) + Math.min(fall, 2.0));
     if (c > v) { v = c; at = th; }
   }
   return [v, at];

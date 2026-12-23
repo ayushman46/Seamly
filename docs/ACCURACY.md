@@ -1196,6 +1196,34 @@ The first run of this check borrowed one clip's pitch for another filmed by a di
 Not tested: real spells of several balls from one fixed phone (none with a known speed is at hand), and a phone that
 is nudged between balls, which this cannot notice on its own; the lines drawn over the frame in the tracker show it.
 
+## 9t. A wrong bowling arm on a phone clip from behind, and an arm drawn where there is none (2026-12-23)
+
+A 478 x 850, 30 fps phone clip from behind (bowler about 100 px tall, right-arm, release at frame 60) came out as a
+left-arm bowler with every event some ten frames late. The joints were right; two rules were not.
+
+- **The swing that began before the window.** `upswings` needed the low point of the arm's rise inside the search
+  window. The window opened a few frames late, the bowling arm's swing was dropped, and the non-bowling arm swinging
+  up in the follow-through was taken for the delivery. A swing whose top is in the window now counts wherever its
+  rise began.
+- **One hand read twice.** For one frame the hidden left wrist was put on the right wrist (2 px apart), which scored
+  as a left-arm swing. A top where both wrists are within a fifth of an arm's length of each other counts for half.
+
+After: right arm, back foot 47, front foot 56, release 60, which is what the frames show. The stored stage-A output of
+68 clips gives the same arm, view and events as before on every clip.
+
+**An arm the model draws over the background** (`engine/limbseen.ts`). At release the non-bowling arm was behind the
+body, and the pose model drew it out to the side over the netting with a confidence of 0.65 to 0.8, so nothing that
+goes by confidence can catch it. The picture can: a dozen whole frames are kept from across the clip, and a limb whose
+pixels match what those frames show at the same place, in frames where the bowler is elsewhere, is not there. Patches
+are matched within a few pixels (a hand-held phone drifts), and the bar for "matches" is set per frame from plain
+background beside the bowler. Three in four points of the forearm on background, for at least 0.05 s, and the wrist is
+put at the hip and the frame drawn as an estimate (`arm_tucked`). Only the non-bowling arm is touched.
+
+- On the clip above it tucks the arm on frames 59 to 61 (and 53), where the frames show no arm over the netting.
+- On nine other real clips (side, front and behind; 60 fps nets, broadcast, a stock clip) it tucks nothing.
+- It measures nothing where the background is too unlike itself between frames (a crowd, moving leaves), and nothing
+  for a limb drawn over the bowler's own path. It says an arm is not where it was drawn; it does not find where it is.
+
 ## 10. Still to do
 
 - Telling an umpire's signal or a fielder from a bowler when the clip has no clear delivery near the camera (§9j), and the

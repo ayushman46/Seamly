@@ -104,6 +104,8 @@ export interface AnalysisResult {
   arms_raw?: number[][][];
   /** per frame: was the non-bowling arm's [elbow, wrist] not seen (hidden behind the body) and carried across? 0/1 */
   arm_lost?: number[][];
+  /** Frames (1) where the picture showed the non-bowling arm was not where the model drew it, and it was tucked against the body (engine/limbseen.ts). */
+  arm_tucked?: number[];
   /** were the arms corrected by the arm tracer (engine/armnet.ts)? */
   arm_tracer?: boolean;
   /** false when the clip shows no hand above the shoulder and no stride: probably not a delivery */
