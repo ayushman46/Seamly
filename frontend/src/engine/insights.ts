@@ -5,8 +5,8 @@
  * Workload limits follow Cricket Australia's junior pace bowling guidelines (match and training tables, pre-season
  * build-up, back-pain advice). Nothing here is a medical assessment; the back screen says so.
  */
-import type { Insights } from "../types";
-import { DRILLS } from "./coaching";
+import type { Insights, Metric } from "../types";
+import { ADVICE, DRILLS, verdict } from "./coaching";
 import { crc32 } from "./util";
 
 // players.py
@@ -168,6 +168,14 @@ export function backHealth(result: InsightsResult, player: InsightsPlayer | null
     // same reliability bar as the coaching priorities: a shaky reading is reported as unknown, not as a flag
     if (!m || m.value == null || !(m.rating === "good" || m.rating === "watch" || m.rating === "risk") || (m.confidence ?? 0) < 0.3)
       return ["unknown", m];
+    if (ADVICE.gate) {
+      // and the same error bar: a reading within its own typical error of a line is neither cleared nor flagged
+      const vd = verdict(m as unknown as Metric, result.fps_real ?? 0);
+      // (a result saved before readings carried their error has none to hold it to: its rating stands)
+      if (vd && !Number.isFinite(vd.margin)) return [({ good: "ok", watch: "watch", risk: "flag" } as const)[m.rating], m];
+      if (vd && !vd.clear) return ["unknown", { ...m, note: `Too close to call from this clip (reads ${Math.round(m.value)}${Number.isFinite(vd.margin) ? ` ± ${Math.round(vd.margin)}` : ""}).` }];
+      if (vd) return [({ good: "ok", watch: "watch", risk: "flag" } as const)[vd.rating], m];
+    }
     return [({ good: "ok", watch: "watch", risk: "flag" } as const)[m.rating], m];
   };
 

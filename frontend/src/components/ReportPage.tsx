@@ -85,7 +85,7 @@ export default function ReportPage({ id, go }: { id: string; go: (to: string) =>
 
       <section>
         <h2>Top priorities</h2>
-        {c.priorities.length === 0 && <p>No clear technical issues among the metrics this camera angle measures reliably.</p>}
+        {c.priorities.length === 0 && <p>Nothing stands out beyond what one camera can measure.</p>}
         <ol className="rp-prio">
           {c.priorities.map((p) => (
             <li key={p.key}>
@@ -97,6 +97,9 @@ export default function ReportPage({ id, go }: { id: string; go: (to: string) =>
           ))}
         </ol>
         {c.strengths.length > 0 && <p><b>Strengths:</b> {c.strengths.join(" · ")}</p>}
+        {c.close && c.close.length > 0 && (
+          <p><b>Too close to call from this clip:</b> {c.close.map((x) => `${x.label} ${Math.round(x.value)}${x.margin !== null ? ` ± ${x.margin}` : ""}`).join(" · ")}</p>
+        )}
       </section>
 
       <section>

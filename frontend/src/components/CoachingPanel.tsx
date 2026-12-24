@@ -11,6 +11,8 @@ const CAT: Record<string, { label: string; icon: JSX.Element; cls: string }> = {
   legality: { label: "Elbow screen", icon: <IAlert size={13} />, cls: "risk" },
 };
 
+const UNIT_SHORT: Record<string, string> = { deg: "°", "% height": "% of height", ms: " ms", cm: " cm" };
+
 export default function CoachingPanel({ result, ins, onJump, age, style }: {
   result: AnalysisResult; ins?: Insights | null; onJump: (eventKey: string) => void; age?: string | null; style?: string | null;
 }) {
@@ -20,7 +22,7 @@ export default function CoachingPanel({ result, ins, onJump, age, style }: {
       <div className="stack">
         <div role="heading" aria-level={3} className="card-title">Top priorities</div>
         {c.priorities.length === 0 && (
-          <div className="notice ok"><ICheck size={16} /> <div>No clear technical issues among the metrics this camera angle can measure reliably. Add a clip from another angle for a fuller picture.</div></div>
+          <div className="notice ok"><ICheck size={16} /> <div>Nothing stands out beyond what one camera can measure. Add a clip from another angle for a fuller picture.</div></div>
         )}
         {c.priorities.map((p, i) => {
           // the rules come from pace-bowling research: for a spinner, and for a junior (whose notes say a sound
@@ -53,6 +55,21 @@ export default function CoachingPanel({ result, ins, onJump, age, style }: {
             </div>
           );
         })}
+        {c.close && c.close.length > 0 && (
+          <div className="close-calls">
+            <div role="heading" aria-level={4} className="card-title" style={{ fontSize: 13 }}>Too close to call</div>
+            <p className="faint" style={{ fontSize: 12.5, margin: "0 0 8px" }}>
+              These readings are just outside their target, but by less than their own typical error, so this clip can't say whether they need work. Film again, in slow motion if you can, to settle them.
+            </p>
+            <ul className="plain" style={{ margin: 0 }}>
+              {c.close.map((x) => (
+                <li key={x.key} className="muted" style={{ fontSize: 13 }}>
+                  {x.label}: <b>{Math.round(x.value)}{UNIT_SHORT[x.unit] ?? ` ${x.unit}`}</b>{x.margin !== null ? ` ± ${x.margin}` : ""}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
       <div className="stack">
         {ins?.back_health && <><BackHealth ins={ins} /><div className="divider" /></>}
@@ -64,7 +81,7 @@ export default function CoachingPanel({ result, ins, onJump, age, style }: {
         <div role="heading" aria-level={3} className="card-title">Score breakdown</div>
         <p className="faint" style={{ fontSize: 12.5, margin: "0 0 10px" }}>
           {c.score === null || c.score === undefined
-            ? "Too few reliable measurements in this clip for a fair score. Check the event markers on the timeline, or film side-on."
+            ? "A score needs at least three readings this camera angle measures well. Side-on gives the most; from behind or in front only side-bend is rated. Check the event markers on the timeline, or add a side-on clip."
             : `From the ${c.score_breakdown.length} checkpoints this view measures reliably. It rates the action, not playing level.`}
         </p>
         <div className="stack" style={{ gap: 6 }}>

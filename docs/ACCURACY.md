@@ -1332,6 +1332,72 @@ marked as an estimate.
 **Still wrong on the rendered figures:** one clip from behind with a 45° side-bend is read as from in front, with the
 release height 29 points out (the faceless figure, §5; no real clip from behind has done this).
 
+## 9w. Only what the app can stand behind: advice held to each reading's error, and readings marked down (2026-12-24)
+
+Ten auditors each measured one part of the pipeline against the truth on disk (17 rendered deliveries with every
+angle known, hand-labelled real frames, the same real clip run twice and at WhatsApp quality). Six reports were
+finished when this was written (advice, knee and trunk, arms, 3D skeleton, camera view, when to refuse). None
+found a cheap way to put the joints in a better place. What they found is that the app said more than its
+measurements support:
+
+- **Advice.** 75 of the 139 pieces of advice the rules gave on 110 stored runs sat closer to their line than the
+  reading's own typical error. On 15 international and IPL clips the app listed 24 priorities, 22 of them
+  unsupported (a "low" release for Bumrah at 104%, a head "falling away" on 11 of 13 international bowlers).
+- **Head position** read 18 to 21 cm for a true 5 cm on rendered bowlers.
+- **Release height from behind or in front** is good to about 9 points of height against bands 4 points wide.
+  Five real clips measured by hand on the frames were out by +9, +8, +6, 0 and -12: the bowler's size, in both
+  directions, so no correction fits.
+- **Shoulder and hip alignment at back-foot landing** (and the action type and "mixed action" built on them): a
+  shoulder line truly front-on read 232 to 235 on five rendered clips, and the same real delivery run twice moved
+  hip-shoulder separation by 8 to 11 degrees, with the rating flipping on 2 of 7 pairs.
+- **Elbow extension**: with the joints known exactly, straightening along the camera's line of sight read as none.
+- **The "±"** ignored frame rate. At 25 to 30 fps a landing one frame out moves the back knee by 13 to 16 degrees
+  on real clips against a stated 2.
+
+What changed (`metrics.ts` `GATES`, `EXPECTED`; `coaching.ts` `ADVICE`, `verdict`; each rule has a switch):
+
+| Rule | Effect |
+|---|---|
+| Advice, a "risk" label and praise each need the reading to clear its line by more than its "±" | inside it, a reading on the wrong side of the line goes on a "Too close to call" list with no drill |
+| The score ramps across the "±" instead of jumping at the line | same clip run twice: score differed by 8 on average and 23 at worst, now 2.6 and 7 (auditor's prototype, n=8) |
+| "±" = the figure measured against truth, plus what one frame does to that reading at its key moment | timings show one frame of the footage |
+| Release height is rated side-on only; head position and the ankle gap are shown, never rated | the ankle gap at front-foot landing is not the stride length the studies quote |
+| Shoulder alignment, hip-shoulder separation, counter-rotation: shown as estimates, never rated; no action type | the "mixed action" warning is no longer given from one camera |
+| Elbow extension is an estimate wherever it is shown | |
+| A release the engine itself gives under 0.5, or put between the other arm's tops: everything read at that frame is an estimate until the release is confirmed | |
+| Release height outside 90 to 135% of height, or any reading outside what a body can do: an estimate, not rated | |
+| A clip that does not look like a delivery measures nothing | |
+| A flagged non-bowling-arm span is not grown through frames where the bowling wrist is the misread one | moves net100 609 to 615 only (166 stored runs compared) |
+
+Measured on 98 stored runs (73 real and rendered clips on the shipped pose model, 9 fresh sample runs, 16 fresh
+rendered runs), old rules against new on the same joints; bowling arm, view and key moments identical on all 98:
+
+| | international (28) | club (22) | rendered (48) |
+|---|---|---|---|
+| priorities given | 30 -> 1 | 32 -> 3 | 58 -> 4 |
+| of them labelled "risk" | 7 -> 0 | 9 -> 0 | 0 -> 0 |
+| strengths listed | 24 -> 17 | 31 -> 13 | 74 -> 59 |
+| clips with a headline score | 19 -> 2 | 20 -> 4 | 46 -> 25 |
+| readings shown as measured | 107 -> 80 | 122 -> 85 | 252 -> 240 |
+
+**The cost, plainly.** A clip filmed only from behind or in front no longer gets a headline score: from there one
+reading (side-bend) is rated, and a score needs three. Real faults are also lost with the false ones: on rendered
+bowlers a front knee truly at 140 (read 153) and a side-bend truly at 53 (read 49) now sit under "too close to
+call" or go unsaid, and a real mixed action filmed from behind is not warned about. The priorities that remain on
+real clips are not all right either: "Release point is low (102% ± 3)" on a side-on IPL clip filmed from ground
+level, and 94% on a spinner.
+
+**Tried and not kept.** Taking the forearm's middle length in place of its longest for the lost-wrist rule (it
+stopped four false rebuilds from behind, and their release heights then fell about 10 points further from the
+figures measured by hand, because the same misread frame inflates the bowler's size). Arc interpolation of a
+hidden arm (0.146 trunk lengths out against 0.098 for the placement shipped, n=156). Near hip, the 3D lifter and
+three other variants for the front knee. Five ways of sizing the bowler from behind. A gate on a reading's own
+confidence (14% wrong at 0.7 and over, 23 to 27% under 0.5: it does not separate them).
+
+**Not checked.** The owner's WhatsApp clip could not be re-run (the file is no longer readable by the tools). The
+WhatsApp-quality copies of real clips were lost in a restart and not rebuilt, so "same answer at low quality" was
+not re-measured for this change. 670 unit tests pass; three clips were run end to end in a browser on the build.
+
 ## 10. Still to do
 
 - Telling an umpire's signal or a fielder from a bowler when the clip has no clear delivery near the camera (§9j), and the

@@ -918,8 +918,21 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   const rep = meta.quality.repeated_frames || 0;
   const fpsUnique = realFps * (1 - rep);
   const frameH = meta.video.height;
+  // (worked out before the measurements: a clip that is not a delivery has none)
+  let looksLikeDelivery = true;
+  {
+    const bhs = bodyHeightPx(kpS, kc).slice().sort((a, b) => a - b), bodyH = bhs[bhs.length >> 1] || 0;
+    if (bodyH > 0) {
+      let lift = -Infinity, stride = 0;
+      for (let t = Math.max(0, ev.br - 3); t <= Math.min(T - 1, ev.br + 3); t++) lift = Math.max(lift, (kpS[t][side.c_sh][1] - kpS[t][side.c_wr][1]) / bodyH);
+      for (let t = Math.max(0, ev.br - Math.round(0.4 * realFps)); t <= ev.br; t++) stride = Math.max(stride, Math.hypot(kpS[t][15][0] - kpS[t][16][0], kpS[t][15][1] - kpS[t][16][1]) / bodyH);
+      if (lift < 0.2 && stride < 0.15) {
+        looksLikeDelivery = false;
+      }
+    }
+  }
   const ctx: Ctx = { P, W: Wd, kp: kpS, kc, side, wf, view: view.view, fps: realFps, stature: height, k: skel.px_per_m, ev,
-    bone_lengths: skel.bone_lengths, fps_unique: fpsUnique, oblique, frame_h: frameH };
+    bone_lengths: skel.bone_lengths, fps_unique: fpsUnique, oblique, frame_h: frameH, not_delivery: !looksLikeDelivery };
   const mres = compute(ctx);
   const coaching = coach(mres.metrics, oblique ? "oblique" : view.view, rep >= 0.4 ? fpsUnique : realFps);
   // a real delivery's arm turns at >~700°/s; much slower suggests a slowed-down (replay) clip
@@ -951,19 +964,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   // never more than 0.15 of it apart), the clip is someone standing or walking: a fielder, an umpire, a bowler
   // walking back. Of 39 real clips, the two this catches were both such (rated 2 out of 10 by eye); every real
   // delivery clears one bar or the other.
-  let looksLikeDelivery = true;
-  {
-    const bhs = bodyHeightPx(kpS, kc).slice().sort((a, b) => a - b), bodyH = bhs[bhs.length >> 1] || 0;
-    if (bodyH > 0) {
-      let lift = -Infinity, stride = 0;
-      for (let t = Math.max(0, ev.br - 3); t <= Math.min(T - 1, ev.br + 3); t++) lift = Math.max(lift, (kpS[t][side.c_sh][1] - kpS[t][side.c_wr][1]) / bodyH);
-      for (let t = Math.max(0, ev.br - Math.round(0.4 * realFps)); t <= ev.br; t++) stride = Math.max(stride, Math.hypot(kpS[t][15][0] - kpS[t][16][0], kpS[t][15][1] - kpS[t][16][1]) / bodyH);
-      if (lift < 0.2 && stride < 0.15) {
-        looksLikeDelivery = false;
-        coaching.capture_tips.unshift("This does not look like a bowling delivery: the person Seamly followed never lifts a hand well above the shoulder or takes a stride. It may have followed a fielder or an umpire, or the clip may not contain the delivery. Check the skeleton is on the bowler, and trim the clip to one delivery.");
-      }
-    }
-  }
+  if (!looksLikeDelivery) coaching.capture_tips.unshift("This does not look like a bowling delivery: the person Seamly followed never lifts a hand well above the shoulder or takes a stride. It may have followed a fielder or an umpire, or the clip may not contain the delivery. Check the skeleton is on the bowler, and trim the clip to one delivery.");
   if (handOutOfFrame(kpS, side.c_wr, ev.br, frameH)) coaching.capture_tips.unshift(HAND_OUT_TIP);
   prog.stage("mesh", 0.1);
   const mesh = await exportMesh(Wd, height, overrides.gender ?? meta.options.gender ?? 0, arm);

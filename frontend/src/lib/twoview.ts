@@ -1,6 +1,6 @@
 import type { AnalysisResult, Insights, Metric, Player, Priority } from "../types";
 import { coach } from "../engine/coaching";
-import { rate } from "../engine/metrics";
+import { MARGIN, rate } from "../engine/metrics";
 import { backHealth, summary } from "../engine/insights";
 import { SLOWMO_CHOICES } from "../engine/common";
 
@@ -441,6 +441,13 @@ export function twoView(side: AnalysisResult, rear: AnalysisResult, player: Pick
       row.metric = { ...row.metric, rating: "watch",
         note: `Measured at a foot contact taken from the ${row.from === "side" ? "camera behind" : "side-on camera"}; confirm the contact on this clip before treating it as a red flag.` };
     }
+  }
+  // advice is held to each reading's typical error: one saved before readings carried theirs takes its camera's figure
+  for (const row of rows) {
+    const m = row.metric;
+    if (m.margin !== undefined || m.value === null || m.reliability !== "measured") continue;
+    const mg = row.from === "rear" ? MARGIN[row.key]?.[rear.view.view] : MARGIN[row.key]?.side_on ?? MARGIN[row.key]?.[rear.view.view];
+    if (mg !== undefined) row.metric = { ...m, margin: mg };
   }
   const metrics = rows.map((r) => r.metric);
   // timing precision follows the slower camera's distinct frame rate

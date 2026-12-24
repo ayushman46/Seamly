@@ -102,23 +102,23 @@ export type Rule = [key: string, trigger: readonly string[], category: Priority[
 /** key, issue (ratings that trigger), category, drill, weight, headline (Python str.format with value), evidence */
 export const RULES: Rule[] = [
   ["front_knee_br", ["watch"], "pace", "front_leg", 1.0,
-    "Front knee softens to {v:.0f}° at release (aim for 160° or straighter)", "Moderate evidence for pace (r ≈ 0.4)"],
+    "Front knee softens to {v:.0f}°{pm} at release (aim for 160° or straighter)", "Moderate evidence for pace (r ≈ 0.4)"],
   ["front_knee_flexion", ["watch"], "pace", "front_leg", 0.7,
-    "Front knee flexes {v:.0f}° after landing", "Moderate evidence"],
+    "Front knee flexes {v:.0f}°{pm} after landing", "Moderate evidence"],
   ["trunk_flexion_ffc_br", ["watch"], "pace", "trunk_flexion", 0.8,
-    "Not much forward bend of the upper body from landing to release ({v:.0f}°)", "Moderate evidence for pace"],
+    "Not much forward bend of the upper body from landing to release ({v:.0f}°{pm})", "Moderate evidence for pace"],
   ["trunk_forward_br", ["watch"], "pace", "trunk_flexion", 0.6,
-    "Upright trunk at release ({v:.0f}°)", "Moderate evidence for pace"],
+    "Upright trunk at release ({v:.0f}°{pm})", "Moderate evidence for pace"],
   ["trunk_lateral_br", ["watch", "risk"], "load", "side_bend", 1.1,
-    "High side-bend at release ({v:.0f}°)", "Moderate evidence in juniors, contested in adults"],
+    "High side-bend at release ({v:.0f}°{pm})", "Moderate evidence in juniors, contested in adults"],
   ["hip_shoulder_sep_bfc", ["watch", "risk"], "load", "mixed_action", 1.0,
     "Hips and shoulders misaligned at back-foot contact ({v:.0f}°)", "Classification; injury link debated"],
   ["shoulder_counter_rotation", ["watch", "risk"], "load", "mixed_action", 0.9,
     "Shoulders twist back {v:.0f}° after back-foot contact", "Low-moderate evidence (stronger in juniors)"],
   ["back_knee_bfc", ["watch", "risk"], "load", "back_leg", 0.6,
-    "Back leg folds at back-foot contact ({v:.0f}°)", "One prospective study"],
+    "Back leg folds at back-foot contact ({v:.0f}°{pm})", "One prospective study"],
   ["release_height_pct", ["watch"], "pace", "release_height", 0.6,
-    "Release point is low ({v:.0f}% of height)", "Descriptive"],
+    "Release point is low ({v:.0f}%{pm} of height)", "Descriptive"],
   ["stride_length_pct", ["watch"], "pace", "stride", 0.4,
     "{side} delivery stride ({v:.0f}% of height; typical 70–87%)", "Weak evidence"],
   ["ffc_to_br_ms", ["watch"], "pace", "rhythm", 0.4,
@@ -177,9 +177,42 @@ const SIGNED = new Set(["trunk_flexion_ffc_br", "trunk_forward_br"]);
 // differently in another browser) doesn't reorder the plan.
 const BORDER_STEP: Record<string, number> = { deg: 3.0, "% height": 3.0, cm: 5.0 };
 
+/** How advice is held back by the reading's own error (docs/ACCURACY.md §9w). `gate`: advice, a "risk" label and
+ * praise each need the reading to clear its line by more than its typical error; inside it the reading goes on the
+ * "too close to call" list. `softScore`: the score ramps across that same error instead of jumping at the line.
+ * `timingBiasMs`: landing-to-release read 15 to 21 ms long on rendered bowlers, on top of a frame. `fallback`:
+ * readings with no error measured against truth (the knee's bend is the difference of two knee readings). */
+export const ADVICE = { gate: true, softScore: true, timingBiasMs: 21, fallback: { front_knee_flexion: 9 } as Record<string, number> };
+
+export interface Verdict { rating: "good" | "watch" | "risk"; clear: boolean; gap: number; inside: number; margin: number }
+
+/** The typical error advice is held to: the reading's own "±" where it has one. Infinity = unknown, nothing is said. */
+export function adviceMargin(m: Metric, fps: number): number {
+  if (m.unit === "ms") return ADVICE.timingBiasMs + (fps ? 1000 / fps : 0);
+  return m.margin ?? ADVICE.fallback[m.key] ?? Infinity;
+}
+
+/** A rated reading against its bands and its error: `clear` only when it is past the line by more than the error. */
+export function verdict(m: Metric, fps: number): Verdict | null {
+  const n = NORMS[m.key];
+  if (!n || !n.good || m.value === null) return null;
+  const v = m.value, [lo, hi] = n.good, mg = adviceMargin(m, fps);
+  const gap = lo !== null && v < lo ? lo - v : hi !== null && v >= hi ? v - hi : 0;   // how far outside "good"
+  const inside = gap > 0 ? 0 : Math.min(lo !== null ? v - lo : Infinity, hi !== null ? hi - v : Infinity);
+  let rating: Verdict["rating"] = gap > 0 ? "watch" : "good";
+  if (gap > 0 && n.risk) {   // "risk" has to clear its own line by the error too
+    const [rl, rh] = n.risk;
+    const past = rl !== null && rh === null ? v - rl : rh !== null && rl === null ? rh - v : -1;
+    // (and never past a reading whose own rating was held at "watch": a contact carried from another camera)
+    if (past >= 0 && past > mg && m.rating === "risk") rating = "risk";
+  }
+  return { rating, clear: gap > 0 ? gap > mg : inside > mg, gap, inside, margin: mg };
+}
+
 export function coach(metrics: Metric[], view: string, fps: number): CoachingOut {
   const by: Record<string, Metric> = {};
   for (const m of metrics) by[m.key] = m;
+  if (ADVICE.gate) return coachGated(metrics, by, view, fps);
   // ---------- headline score: confidence-weighted average of rated metrics ----------
   let num = 0, den = 0;
   const contrib: CoachingOut["score_breakdown"] = [];
@@ -217,7 +250,7 @@ export function coach(metrics: Metric[], view: string, fps: number): CoachingOut
     issues.push({
       key, category: cat, severity: pyRound(sev, 2), rating: m.rating, borderline,
       // trunk lean keeps its sign (a negative value leans back); a true minus sign for display
-      headline: formatStr(head, { v: SIGNED.has(key) ? m.value : Math.abs(m.value), side }).replace(/(^|[\s(])-(?=\d)/g, "$1\u2212"), evidence,
+      headline: formatStr(head, { v: SIGNED.has(key) ? m.value : Math.abs(m.value), side, pm: "" }).replace(/(^|[\s(])-(?=\d)/g, "$1\u2212"), evidence,
       why: "explain" in m ? m.explain : "", metric: key, confidence: m.confidence,
       drill: DRILLS[drill === "stride" && side === "Short" ? "stride_short" : drill], drill_key: drill, event: m.event ?? null,
     });
@@ -237,7 +270,81 @@ export function coach(metrics: Metric[], view: string, fps: number): CoachingOut
     .filter((m) => has(POSITIVES, m.key) && m.rating === "good" && m.confidence >= 0.3 && !flagged.has(AREA[m.key]))
     .map((m) => POSITIVES[m.key]).slice(0, 4);
 
-  // ---------- capture quality advice ----------
+  return { score, grade, score_breakdown: contrib, priorities, all_issues: issues, strengths, capture_tips: captureTips(view, fps),
+    disclaimer: DISCLAIMER };
+}
+
+const DISCLAIMER = "Estimates from a single video. Not a medical assessment and not an ICC legality test.";
+const gradeOf = (score: number): string => score >= 85 ? "Excellent" : score >= 70 ? "Strong" : score >= 55 ? "Developing" : "Needs work";
+
+/** coach() with the error gate: what is said, and what is left on the "too close to call" list. */
+function coachGated(metrics: Metric[], by: Record<string, Metric>, view: string, fps: number): CoachingOut {
+  const usable = (m: Metric | undefined): m is Metric => !!m && m.value !== null && has(RATING_POINTS, m.rating) && m.confidence >= 0.3;
+  let num = 0, den = 0;
+  const contrib: CoachingOut["score_breakdown"] = [];
+  for (const [k, w] of Object.entries(SCORE_WEIGHTS)) {
+    const m = by[k];
+    if (!usable(m)) continue;
+    const vd = verdict(m, fps)!;
+    const cw = w * (0.3 + 0.7 * m.confidence);
+    let pts = RATING_POINTS[vd.rating];
+    if (ADVICE.softScore && Number.isFinite(vd.margin) && vd.margin > 0) {
+      // full marks an error inside the line, the "watch" mark an error outside it, straight between: a degree either
+      // side of the line no longer moves the score by a band
+      const t = vd.gap > 0 ? -vd.gap / vd.margin : vd.inside / vd.margin;
+      if (t >= 1) pts = RATING_POINTS.good;
+      else if (t > -1) pts = RATING_POINTS.watch + (RATING_POINTS.good - RATING_POINTS.watch) * (t + 1) / 2;
+    }
+    num += cw * pts;
+    den += cw;
+    contrib.push({ key: k, label: m.label, rating: vd.rating, weight: pyRound(cw, 2) });
+  }
+  const score = den !== 0 && contrib.length >= MIN_SCORED ? pyRound((100 * num) / den) : null;
+  const issues: Issue[] = [];
+  const close: NonNullable<CoachingOut["close"]> = [];
+  for (const [key, , cat, drill, w, head, evidence] of RULES) {
+    const m = by[key];
+    if (!usable(m)) continue;
+    const vd = verdict(m, fps)!, v = m.value as number;
+    const pmN = Number.isFinite(vd.margin) ? Math.round(vd.margin) : null;
+    if (!vd.clear) {
+      // within its own error of the line: neither a fault nor a strength can be called from this clip
+      // (listed only from the wrong side of the line: one just inside it is simply not praised)
+      if (Number.isFinite(vd.margin) && vd.gap > 0) close.push({ key, label: m.label, value: v, unit: m.unit, margin: pmN, side: vd.gap > 0 ? "watch" : "good" });
+      continue;
+    }
+    if (vd.rating === "good") continue;
+    const ramp = Number.isFinite(vd.margin) && vd.margin > 0 ? Math.min(1, Math.max(0.5, vd.gap / (2 * vd.margin))) : 1;
+    const sev = (vd.rating === "risk" ? 1.5 : 1.0) * w * (0.4 + 0.6 * m.confidence) * ramp;
+    const good = NORMS[key]?.good;
+    const side = good && good[0] !== null && v < good[0] ? "Short" : "Long";
+    issues.push({
+      key, category: cat, severity: pyRound(sev, 2), rating: vd.rating, borderline: false,
+      headline: formatStr(head, { v: SIGNED.has(key) ? v : Math.abs(v), side, pm: pmN !== null && m.unit !== "ms" ? ` ± ${pmN}` : "" }).replace(/(^|[\s(])-(?=\d)/g, "$1\u2212"), evidence,
+      why: "explain" in m ? m.explain : "", metric: key, confidence: m.confidence,
+      drill: DRILLS[drill === "stride" && side === "Short" ? "stride_short" : drill], drill_key: drill, event: m.event ?? null,
+    });
+  }
+  issues.sort((a, b) => b.severity - a.severity);
+  const seen = new Set<string>();
+  const priorities: Issue[] = [];
+  for (const it of issues) {
+    if (seen.has(it.drill.title)) continue;
+    seen.add(it.drill.title);
+    priorities.push(it);
+    if (priorities.length === 3) break;
+  }
+  // praise needs the same clearance, and never sits beside a fault or a doubt in the same body area
+  const flagged = new Set([...issues.map((i) => i.key), ...close.filter((c) => c.side === "watch").map((c) => c.key)].map((k) => AREA[k]));
+  const strengths = metrics
+    .filter((m) => has(POSITIVES, m.key) && usable(m) && !flagged.has(AREA[m.key]))
+    .filter((m) => { const vd = verdict(m, fps)!; return vd.rating === "good" && vd.clear; })
+    .map((m) => POSITIVES[m.key]).slice(0, 4);
+  return { score, grade: score !== null ? gradeOf(score) : null, score_breakdown: contrib, priorities, all_issues: issues, close, strengths,
+    capture_tips: captureTips(view, fps), disclaimer: DISCLAIMER };
+}
+
+function captureTips(view: string, fps: number): string[] {
   const capture: string[] = [];
   if (fps < 90) {
     capture.push(`Filmed at ${pyFormat(fps, 0)} fps, so release timing is approximate: the arm moves about `
@@ -248,12 +355,18 @@ export function coach(metrics: Metric[], view: string, fps: number): CoachingOut
     capture.push("Filmed at an angle to the pitch: knee, trunk, stride, side-bend and alignment can't be measured "
       + "reliably. Film square on: side-on (10–15 m away, hip height) or straight from behind the stumps.");
   } else if (view === "behind" || view === "front_on") {
-    capture.push("Filmed from behind/in front: side-bend, arm slot and alignment are measured well, but knee, "
-      + "trunk-flexion and stride can't be measured from this angle. Add a side-on clip for those.");
+    capture.push(ADVICE.gate
+      ? "Filmed from behind/in front: side-bend and arm slot are measured well. Knees, trunk flexion and stride can't "
+        + "be measured from this angle, and release height only roughly, so there are too few rated readings for an "
+        + "overall score. Add a side-on clip for those."
+      : "Filmed from behind/in front: side-bend, arm slot and alignment are measured well, but knee, "
+        + "trunk-flexion and stride can't be measured from this angle. Add a side-on clip for those.");
   } else if (view === "side_on") {
-    capture.push("Filmed side-on: knee, trunk flexion, stride and release height are measured well; add a "
-      + "clip from behind the bowler for side-bend and alignment.");
+    capture.push(ADVICE.gate
+      ? "Filmed side-on: knees, trunk flexion and release height are measured here; add a clip from behind the bowler "
+        + "for side-bend."
+      : "Filmed side-on: knee, trunk flexion, stride and release height are measured well; add a "
+        + "clip from behind the bowler for side-bend and alignment.");
   }
-  return { score, grade, score_breakdown: contrib, priorities, all_issues: issues, strengths, capture_tips: capture,
-    disclaimer: "Estimates from a single video. Not a medical assessment and not an ICC legality test." };
+  return capture;
 }

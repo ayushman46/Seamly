@@ -66,6 +66,8 @@ export interface Coaching {
   score_breakdown: { key: string; label: string; rating: Rating; weight: number }[];
   priorities: Priority[];
   all_issues: Priority[];
+  /** readings within their own typical error of a line: neither a fault nor a strength can be called from this clip */
+  close?: { key: string; label: string; value: number; unit: string; margin: number | null; side: "good" | "watch" }[];
   strengths: string[];
   capture_tips: string[];
   disclaimer: string;

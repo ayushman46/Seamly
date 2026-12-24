@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MARGIN, REL_H, compute, pyFormat, pyRound, releaseHeight2d, type Ctx } from "../src/engine/metrics";
+import { GATES, MARGIN, REL_H, compute, metric, pyFormat, pyRound, releaseHeight2d, type Ctx } from "../src/engine/metrics";
 import { FIXTURES, loadFixture } from "./fixtures";
 import { deepDiff } from "./pyparity";
 
@@ -22,8 +22,11 @@ describe("metrics.compute parity with the Python pipeline", () => {
       // for the release height taken over the whole stride, the typical error carried by each reading, and the
       // release height's note no longer quoting one precision for every camera side.
       REL_H.stride = false; REL_H.lostWrist = false;
+      // (the rules that mark a reading down are the app's own too: off here, tested on their own below)
+      const gates = { ...GATES };
+      Object.assign(GATES, { expected: false, plausible: false, brSure: -1, align: false, relSideOnly: false, headInfo: false, strideInfo: false, notDelivery: false, spread: false, timingMargin: false, elbow: false });
       let out: ReturnType<typeof compute>;
-      try { out = compute(call.args.ctx as Ctx); } finally { REL_H.stride = true; REL_H.lostWrist = true; }
+      try { out = compute(call.args.ctx as Ctx); } finally { REL_H.stride = true; REL_H.lostWrist = true; Object.assign(GATES, gates); }
       const asPython = out.metrics.map((m) => {
         const { margin: _margin, ...rest } = m as Record<string, unknown>;
         if (rest.key === "release_height_pct" && typeof rest.explain === "string") rest.explain = rest.explain.replace(/\.$/, ". Single-camera precision is about ± 8 points.");
@@ -45,10 +48,85 @@ describe("what the app adds to the reference", () => {
     for (const name of FIXTURES) {
       const ctx = loadFixture(name).calls.compute[0].args.ctx as Ctx;
       for (const m of compute(ctx).metrics) {
-        const want = m.value !== null && m.reliability === "measured" && !ctx.oblique ? MARGIN[m.key]?.[ctx.view] : undefined;
-        expect([name, m.key, m.margin]).toEqual([name, m.key, want]);
+        const shown = m.value !== null && m.reliability === "measured" && !ctx.oblique;
+        const want = shown ? MARGIN[m.key]?.[ctx.view] : undefined;
+        if (m.unit === "ms") { expect([name, m.key, m.margin !== undefined]).toEqual([name, m.key, shown]); continue; }
+        // never under the figure measured against truth; over it by what one frame does to the reading
+        if (want === undefined) expect([name, m.key, m.margin]).toEqual([name, m.key, undefined]);
+        else expect([name, m.key, (m.margin as number) >= want]).toEqual([name, m.key, true]);
       }
+      GATES.spread = false;
+      try {
+        for (const m of compute(ctx).metrics) if (m.unit !== "ms") {
+          const want = m.value !== null && m.reliability === "measured" && !ctx.oblique ? MARGIN[m.key]?.[ctx.view] : undefined;
+          expect([name, m.key, m.margin]).toEqual([name, m.key, want]);
+        }
+      } finally { GATES.spread = true; }
     }
+  });
+
+  const fx = (name: string, patch: (c: Ctx) => void = () => {}): Ctx => {
+    const c = structuredClone(loadFixture(name).calls.compute[0].args.ctx) as Ctx;
+    patch(c);
+    return c;
+  };
+  const sideName = FIXTURES.find((n) => (loadFixture(n).calls.compute[0].args.ctx as Ctx).view === "side_on" && !(loadFixture(n).calls.compute[0].args.ctx as Ctx).oblique)!;
+  const rearName = FIXTURES.find((n) => (loadFixture(n).calls.compute[0].args.ctx as Ctx).view === "behind" && !(loadFixture(n).calls.compute[0].args.ctx as Ctx).oblique)!;
+
+  it("a release the engine does not believe makes every reading taken at it an estimate, until the user confirms it", () => {
+    const atBr = (c: Ctx) => compute(c).metrics.filter((m) => (m.event || "").split("-").includes("br") && m.value !== null);
+    const base = atBr(fx(sideName));
+    expect(base.some((m) => m.reliability === "measured")).toBe(true);
+    const unsure = atBr(fx(sideName, (c) => { c.ev.confidence.br = 0.3; }));
+    expect(unsure.length).toBeGreaterThan(0);
+    for (const m of unsure) expect([m.key, m.reliability, m.rating, m.margin]).toEqual([m.key, "estimate", "unrated", undefined]);
+    const between = atBr(fx(sideName, (c) => { c.ev.method.br = "between_other_arm_tops"; }));
+    for (const m of between) expect([m.key, m.reliability]).toEqual([m.key, "estimate"]);
+    const confirmed = atBr(fx(sideName, (c) => { c.ev.confidence.br = 0.3; c.ev.method.br = "user"; }));
+    expect(confirmed.map((m) => m.reliability)).toEqual(base.map((m) => m.reliability));
+  });
+
+  it("measures nothing on a clip that is not a delivery", () => {
+    const ms = compute(fx(sideName, (c) => { c.not_delivery = true; })).metrics;
+    for (const m of ms) expect([m.key, m.value, m.rating]).toEqual([m.key, null, "unrated"]);
+  });
+
+  it("shows shoulder and hip alignment from one camera as an estimate, with no action type", () => {
+    const ms = compute(fx(rearName)).metrics.filter((m) => ["shoulder_alignment_bfc", "hip_shoulder_sep_bfc", "shoulder_counter_rotation"].includes(m.key));
+    expect(ms.length).toBe(3);
+    for (const m of ms) {
+      if (m.value !== null) expect([m.key, m.reliability, m.rating]).toEqual([m.key, "estimate", "unrated"]);
+      expect(m.action_type).toBeUndefined();
+    }
+  });
+
+  it("rates release height side-on only, and never rates head position or the ankle gap", () => {
+    const rear = compute(fx(rearName)).metrics, side = compute(fx(sideName)).metrics;
+    const of = (ms: typeof rear, k: string) => ms.find((m) => m.key === k);
+    const rr = of(rear, "release_height_pct")!;
+    if (rr.value !== null && rr.reliability === "measured") expect(rr.rating).toBe("info");
+    const ho = of(rear, "head_offset_br");
+    if (ho && ho.value !== null) expect(["info", "unrated"]).toContain(ho.rating);
+    const st = of(side, "stride_length_pct");
+    if (st && st.value !== null) expect(["info", "unrated"]).toContain(st.rating);
+    const rs = of(side, "release_height_pct")!;
+    if (rs.value !== null && rs.reliability === "measured") expect(["good", "watch"]).toContain(rs.rating);
+  });
+
+  it("does not call a release height under 90% of height measured, however sure the joints", () => {
+    const low = metric("release_height_pct", "Release height", 85, { confidence: 0.9, view: "side_on" });
+    expect([low.value, low.reliability, low.rating, low.margin]).toEqual([85, "estimate", "unrated", undefined]);
+    const ok = metric("release_height_pct", "Release height", 110, { confidence: 0.9, view: "side_on" });
+    expect([ok.reliability, ok.rating, ok.margin]).toEqual(["measured", "good", 3]);
+    // a confident reading outside what a body can do is kept as an estimate, not rated
+    const knee = metric("front_knee_br", "Front knee at release", 80, { confidence: 0.9, view: "side_on" });
+    expect([knee.value, knee.reliability, knee.rating]).toEqual([80, "estimate", "unrated"]);
+  });
+
+  it("adds what one frame does to the reading to its typical error", () => {
+    const a = metric("back_knee_bfc", "Back knee", 150, { confidence: 0.9, view: "side_on" });
+    const b = metric("back_knee_bfc", "Back knee", 150, { confidence: 0.9, view: "side_on", spread: 12 });
+    expect([a.margin, b.margin]).toEqual([2, 12]);
   });
   const relH = (ctx: Ctx, stride: boolean, lostWrist: boolean): number | null => {
     Object.assign(REL_H, { stride, lostWrist });

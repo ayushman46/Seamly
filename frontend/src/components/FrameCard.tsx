@@ -4,7 +4,8 @@ import { fmt, realSec, unitLabel } from "../lib/format";
 import { IChevronRight } from "./Icons";
 
 const KEYS_SIDE = ["front_knee_2d", "elbow_flexion_2d", "trunk_angle_2d", "bowling_arm_elevation"];
-const KEYS_REAR = ["trunk_angle_2d", "bowling_arm_elevation", "hip_shoulder_separation", "bowling_wrist_height_pct"];
+// (hip-shoulder separation is not here: one camera read 20° for a true 0 on rendered bowlers)
+const KEYS_REAR = ["trunk_angle_2d", "bowling_arm_elevation", "bowling_wrist_height_pct"];
 
 export default function FrameCard({ result, frame, onOpen, onConfirm, busy }: {
   result: AnalysisResult; frame: number; onOpen: () => void; onConfirm: (k: EventKey, f: number) => void; busy: boolean;

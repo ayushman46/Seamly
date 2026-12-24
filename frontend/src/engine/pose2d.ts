@@ -663,7 +663,10 @@ export function armImplausible(kp: Arr3, kc: Arr2, nb: 0 | 1, from: number, br: 
     const near = parted && t <= last && c[wr] < IMPL.conf && Math.min(d(p[wr], p[wrB]), d(p[wr], p[elB])) < IMPL.near * TLt && d(p[elB], p[wrB]) <= IMPL.bowlSane * F;
     weak[t] = near;
     const by = Math.min(d(p[wr], p[wrB]), d(p[wr], p[elB])) < IMPL.near * TLt;
-    like[t] = IMPL.likeLong ? fore > IMPL.ownLong * F || (by && c[wr] < IMPL.conf) : by && c[wr] < IMPL.conf;
+    // (a bowling forearm far too long is the bowling wrist misread, not this one sitting on it: a flagged span is not
+    // grown through such a frame)
+    const sane = !IMPL.likeSane || d(p[elB], p[wrB]) <= IMPL.bowlSane * F;
+    like[t] = sane && (IMPL.likeLong ? fore > IMPL.ownLong * F || (by && c[wr] < IMPL.conf) : by && c[wr] < IMPL.conf);
     doubt[t] = fore > IMPL.ownLong * F || by;
     if (near && (c[wr] < c[wrB] || fore > IMPL.ownLong * F)) copy[t] = true;
     if (t >= from && d(p[wr], p[wrB]) > IMPL.apart * TLt) parted = true;
@@ -673,4 +676,4 @@ export function armImplausible(kp: Arr3, kc: Arr2, nb: 0 | 1, from: number, br: 
   return { long, copy, like, doubt, fore: F0 };
 }
 /** Settings of armImplausible (lengths in the clip's long forearm, distances in trunk lengths). */
-export const IMPL = { on: true, long: 1.6, near: 0.25, conf: 0.8, bowlSane: 1.4, ownLong: 1.3, apart: 1.0, afterS: 0.034, beside: true, grow: true, likeLong: false, local: true };
+export const IMPL = { on: true, long: 1.6, near: 0.25, conf: 0.8, bowlSane: 1.4, ownLong: 1.3, apart: 1.0, afterS: 0.034, beside: true, grow: true, likeLong: false, local: true, likeSane: true };

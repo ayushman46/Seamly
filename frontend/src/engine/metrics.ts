@@ -227,12 +227,19 @@ export interface Ctx {
   fps_unique?: number | null;   // distinct frames per real second (repeated frames add no information)
   oblique?: boolean;            // camera well off the pitch line: no plane-specific measurement is rated
   frame_h?: number | null;      // picture height in keypoint pixels (to tell a hand above the frame)
+  not_delivery?: boolean;       // the clip does not look like a bowling delivery (pipeline's check): nothing is measured
 }
 
 export const HAND_OUT_NOTE = "The bowling hand goes above the top of the picture at release, so its height can't be measured. "
   + "Leave room above the bowler's head.";
 export const HAND_OUT_TIP = "The bowling hand goes above the top of the picture at release, so release height isn't measured: leave "
   + "room above the bowler's head.";
+export const BR_NOTE = "The release frame is an estimate in this clip (no clear arm swing was read). Confirm it on the timeline to measure this.";
+export const NOT_DELIVERY_NOTE = "This does not look like a bowling delivery, so nothing is measured.";
+export const ALIGN_NOTE = "Worked out from how wide the shoulders and hips look in the picture. One camera can be 10 to 35 degrees out "
+  + "here, more than the bands that separate one action type from another, so it is shown for reference and not rated.";
+export const ELBOW_NOTE = "One side-on camera sees only the straightening that happens in the picture. Straightening towards or away "
+  + "from the camera does not show, so a low figure here does not clear an action. Never a substitute for an accredited ICC test.";
 export const FEET_OUT_NOTE = "The bowler's feet are out of the picture here, so this can't be measured. Keep the whole body in the frame.";
 // measured from the ankles' positions (the knees' angles, the stride, the ground under the release, the front foot)
 const FEET_METRICS = ["front_knee_ffc", "front_knee_br", "front_knee_flexion", "back_knee_bfc", "stride_length_pct",
@@ -300,6 +307,7 @@ export interface MetricOpts {
   minFps?: number | null;
   fps?: number | null;
   tolerance?: number;
+  spread?: number;   // how much this reading changes over one frame at its key moment (added to the typical error)
 }
 
 /** How far out each measurement was, on average, against rendered bowlers whose every angle is known (17 clips run
@@ -310,12 +318,26 @@ export const MARGIN: Record<string, Partial<Record<View, number>>> = {
   trunk_forward_br: { side_on: 4 }, trunk_flexion_ffc_br: { side_on: 2 }, trunk_lateral_br: { behind: 4 },
   stride_length_pct: { side_on: 3 }, release_height_pct: { side_on: 3, behind: 9 },
 };
+// (the rendered clips "from behind" show the figure's chest, and the app reads them as filmed from in front: the two
+// rear figures above were measured on readings taken as front-on, so they stand for both)
+MARGIN.trunk_lateral_br!.front_on = 4;
+MARGIN.release_height_pct!.front_on = 9;
+
+/** Outside these a reading is not shown as measured even when the joints were read confidently: a bowler's hand at
+ * release is above the head, so under 90% of height means the wrong frame, the wrong arm or a missed foot. */
+export const EXPECTED: Record<string, [number, number]> = { release_height_pct: [90, 135], stride_length_pct: [40, 120] };
+
+/** Rules that mark a reading down when the app cannot stand behind it (docs/ACCURACY.md §9w), each with a switch so
+ * the accuracy loop can measure it alone. `brSure`: release confidence under which what is read at the release is an
+ * estimate. */
+export const GATES = { expected: true, plausible: true, brSure: 0.5, align: true, relSideOnly: true, headInfo: true, strideInfo: true,
+  notDelivery: true, spread: true, timingMargin: true, elbow: true };
 
 /** metrics._metric. Outside `needs` the value is kept as a rough 3D estimate but not rated, not scored and not
  * used for coaching priorities. */
 export function metric(key: string, label: string, value: number | null, o: MetricOpts = {}): MetricDict {
   const { event = null, source = "3d", confidence = 0.5, decimals = 1, explain = "", extra = null, needs = null,
-    view = null, minFps = null, fps = null, tolerance = 0 } = o;
+    view = null, minFps = null, fps = null, tolerance = 0, spread = 0 } = o;
   const n: Partial<Norm> = NORMS[key] ?? {};
   let v: number | null = value === null || !Number.isFinite(value) ? null : pyRound(value, decimals);
   let rating: Rating = rate(key, v);
@@ -357,7 +379,16 @@ export function metric(key: string, label: string, value: number | null, o: Metr
     if (reliability === "estimate" || conf < 0.5) {
       note = outside ? "Not measurable from this camera view." : "Couldn't be measured reliably in this clip.";
       [v, rating, reliability, conf] = [null, "unrated", "estimate", pyMin(conf, 0.2)];
+    } else if (GATES.plausible) {
+      // read confidently and still outside what a body does: the joints were on something else. Kept, never rated.
+      note = note || "Outside the range a bowler's body reaches, so this is shown as an estimate. Check the key frames.";
+      [rating, reliability, conf] = ["unrated", "estimate", pyMin(conf, 0.25)];
     }
+  }
+  const ex = EXPECTED[key];
+  if (GATES.expected && v !== null && ex && !(ex[0] <= v && v <= ex[1]) && reliability === "measured") {
+    [rating, reliability, conf] = ["unrated", "estimate", pyMin(conf, 0.25)];
+    note = note || `Outside what bowlers do (${ex[0]} to ${ex[1]}). Check the release frame, and that the hand and both feet are in the picture.`;
   }
   if (v !== null && rating !== "unrated" && conf < 0.25) {
     rating = "unrated";
@@ -371,7 +402,10 @@ export function metric(key: string, label: string, value: number | null, o: Metr
   if (extra && Object.keys(extra).length) Object.assign(d, extra);
   if (outside) d.estimate_3d = withheld;
   const mg = view && view !== "oblique" ? MARGIN[key]?.[view] : undefined;
-  if (mg !== undefined && d.value !== null && d.reliability === "measured") d.margin = mg;
+  // the typical error, and on top of it how much the reading moves over one frame at its key moment: at 25 to 30 fps
+  // that is the larger part (a landing is a frame out as often as not)
+  if (mg !== undefined && d.value !== null && d.reliability === "measured")
+    d.margin = GATES.spread && Number.isFinite(spread) && spread > 0 ? Math.round(Math.hypot(mg, spread)) : mg;
   if (d.value === null) {   // nothing measured: drop what was derived from the number
     for (const k of ["technique", "action_type", "metres", "flexion_after_ffc", "extension_to_br", "min_frame"]) delete d[k];
   }
@@ -481,7 +515,7 @@ export function legStaturePx(c: Ctx, t: number): number | null {
 }
 
 /** Switches of releaseHeight2d, so the accuracy loop can measure each alone. */
-export const REL_H = { stride: true, lostWrist: true };
+export const REL_H = { stride: true, lostWrist: true, foreMedian: false };
 
 export function releaseHeight2d(c: Ctx): [number, string, number] | [null, null, null] {
   const s = c.side, br = c.ev.br, { kp, kc } = c;
@@ -535,7 +569,12 @@ export function releaseHeight2d(c: Ctx): [number, string, number] | [null, null,
   // A forearm under 0.6 of its own length at the release frame is a wrist the model lost in the blur and put on the
   // elbow (14 px for a 76 px forearm on a club clip, which read the release 8 points of height low). The bowling arm
   // is straight at release, so the hand is then put along the upper arm's line, a forearm and a quarter past the elbow.
-  const foreRef = seg(s.c_el, s.c_wr), foreBr = vnorm(vsub(kp[br][s.c_wr], kp[br][s.c_el])), upper = vsub(kp[br][s.c_el], kp[br][s.c_sh]);
+  // (`foreMedian` takes the middle forearm of the five frames in place of the longest. Tried 24 Dec and left off: it
+  // stops the rebuild on four clips from behind, but the bowler's size there is inflated by the same misread frame, so
+  // their release heights fell about 10 points further from what was measured by hand on the frames)
+  const fores: number[] = [];
+  for (let t = lo; t < hi; t++) if (Math.min(kc[t][s.c_el], kc[t][s.c_wr]) > 0.3) fores.push(vnorm(vsub(kp[t][s.c_wr], kp[t][s.c_el])));
+  const foreRef = REL_H.foreMedian && fores.length ? npMedian(fores) : seg(s.c_el, s.c_wr), foreBr = vnorm(vsub(kp[br][s.c_wr], kp[br][s.c_el])), upper = vsub(kp[br][s.c_el], kp[br][s.c_sh]);
   let handRebuilt = false;
   if (REL_H.lostWrist && Number.isFinite(foreRef) && foreBr < 0.6 * foreRef && vnorm(upper) > 0.5 * foreRef && kc[br][s.c_el] > 0.3 && kc[br][s.c_sh] > 0.3) {
     handY = kp[br][s.c_el][1] + (upper[1] / vnorm(upper)) * foreRef * 1.25;
@@ -562,6 +601,16 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
   const ms = 1000.0 / fps;
   const { bfc, ffc, uah, br } = ev;
   const evConf = (k: keyof Events["confidence"]) => ev.confidence[k] as number;
+  // how far a series moves to the frame either side of t: what a key moment placed one frame out would do to the reading
+  const near = (x: Arr1, t: number | null): number => {
+    if (t === null) return 0;
+    let d = 0;
+    for (const u of [t - 1, t + 1]) if (u >= 0 && u < x.length && Number.isFinite(x[u]) && Number.isFinite(x[t])) d = Math.max(d, Math.abs(x[u] - x[t]));
+    return d;
+  };
+  const timed = (m: MetricDict) => {   // a timing is good to a frame of the footage
+    if (GATES.timingMargin && m.value !== null && m.reliability === "measured") m.margin = Math.round(resMs);
+  };
 
   // ---------------- timing ----------------
   const priorNote = "A foot contact was estimated (no clear foot-strike in this clip, or moved to keep the delivery "
@@ -588,6 +637,7 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
       tolerance: resMs, explain: "Duration of the delivery stride. Reported ± one frame "
         + `(${pyFormat(resMs, 0)} ms for this footage).`,
       extra: timingExtra("bfc", "ffc") }));
+    timed(metrics[metrics.length - 1]);
   }
   if (ffc !== null && br > ffc) {
     metrics.push(metric("ffc_to_br_ms", "Front-foot contact to release", (br - ffc) * ms, {
@@ -595,6 +645,7 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
       tolerance: resMs, explain: "How quickly you go from landing to letting the ball go. Shorter "
         + "(with a stable front leg) usually means better energy transfer.",
       extra: timingExtra("ffc") }));
+    timed(metrics[metrics.length - 1]);
   }
 
   // ---------------- elbow (ICC method) ----------------
@@ -631,6 +682,9 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
         + "passes over the head, or motion blur)";
       Object.assign(last, { value: null, estimate_3d: null, flexion_at_uah: null, flexion_at_br: null, max_flexion: null,
         note: why + "; it isn't estimated from this video. Never a substitute for an accredited ICC test." });
+    } else if (GATES.elbow && last.value !== null) {
+      // with known joints and a side-on camera, straightening along the line of sight read as none: an estimate
+      Object.assign(last, { reliability: "estimate", confidence: pyMin(last.confidence, 0.3), note: ELBOW_NOTE });
     }
   }
 
@@ -652,9 +706,9 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
     const legJ = [s.c_fhip, s.c_fkn, s.c_fan];
     const cf = kconf * pyMin(conf2d(c, ffc, legJ), conf2d(c, br, legJ));
     metrics.push(metric("front_knee_ffc", "Front knee at front-foot contact", kFfc, {
-      event: "ffc", source: src, confidence: cf, explain: "180° = straight leg.", needs: SIDE, view: gate }));
+      event: "ffc", source: src, confidence: cf, explain: "180° = straight leg.", needs: SIDE, view: gate, spread: near(knee, ffc) }));
     metrics.push(metric("front_knee_br", "Front knee at release", kBr, {
-      event: "br", source: src, confidence: cf, needs: SIDE, view: gate,
+      event: "br", source: src, confidence: cf, needs: SIDE, view: gate, spread: 0.5 * near(knee, br),
       explain: "A straighter front leg at release acts as a lever and is associated with "
         + "higher ball speed; some flexion is normal and may reduce load.",
       extra: { flexion_after_ffc: pyRound(flexion, 1), extension_to_br: pyRound(extension, 1), min_frame: iMin } }));
@@ -668,7 +722,7 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
     const bk = sideView ? jointAngle(jnt(c.kp, s.c_bhip), jnt(c.kp, s.c_bkn), jnt(c.kp, s.c_ban)) : ts.knee_back;
     metrics.push(metric("back_knee_bfc", "Back knee at back-foot contact", bk[bfc], {
       event: "bfc", source: sideView ? "2d" : "3d",
-      confidence: sideView ? 0.7 * conf2d(c, bfc, [s.c_bhip, s.c_bkn, s.c_ban]) : 0.3, needs: SIDE, view: gate,
+      confidence: sideView ? 0.7 * conf2d(c, bfc, [s.c_bhip, s.c_bkn, s.c_ban]) : 0.3, needs: SIDE, view: gate, spread: near(bk, bfc),
       explain: "A very flexed back leg at back-foot contact was one of the strongest "
         + "predictors of lumbar stress injury in a prospective elite study." }));
   }
@@ -685,7 +739,7 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
   }
   const TRUNK = [5, 6, 11, 12];
   metrics.push(metric("trunk_forward_br", "Trunk lean at release", tfUse[br], {
-    event: "br", source: tsrc, confidence: tconf * conf2d(c, br, TRUNK), needs: SIDE, view: gate,
+    event: "br", source: tsrc, confidence: tconf * conf2d(c, br, TRUNK), needs: SIDE, view: gate, spread: 0.5 * near(tfUse, br),
     explain: "How far the trunk is pitched towards the batter at release. Fast bowlers "
       + "flex strongly through the delivery stride. This is the lean at the moment of release; "
       + "'Trunk flexion FFC → release' is how much it bends during the stride." }));
@@ -693,6 +747,7 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
     metrics.push(metric("trunk_flexion_ffc_br", "Trunk flexion FFC → release", tfUse[br] - tfUse[ffc], {
       event: "ffc-br", source: tsrc,
       confidence: tconf * 0.9 * pyMin(conf2d(c, ffc, TRUNK), conf2d(c, br, TRUNK)), needs: SIDE, view: gate,
+      spread: Math.hypot(0.5 * near(tfUse, br), near(tfUse, ffc)),
       explain: "Trunk flexion produced during the delivery stride — a key contributor to ball speed." }));
   }
   let tl: Arr1, lsrc: string, lconf: number;
@@ -705,7 +760,7 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
     [tl, lsrc, lconf] = [ts.trunk_lateral_flexion, "3d", 0.3];
   }
   metrics.push(metric("trunk_lateral_br", "Trunk side-bend at release", Math.abs(tl[br]), {
-    event: "br", source: lsrc, confidence: lconf * conf2d(c, br, TRUNK), needs: REAR, view: gate,
+    event: "br", source: lsrc, confidence: lconf * conf2d(c, br, TRUNK), needs: REAR, view: gate, spread: 0.5 * near(tl, br),
     explain: "Lateral flexion of the trunk away from the bowling arm. Large side-bend "
       + "loads the lower back; it is one of the better single-camera measures from "
       + "behind the bowler." }));
@@ -744,6 +799,12 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
     metrics.push(metric("shoulder_counter_rotation", "Shoulder counter-rotation", pyMax(scr, 0.0), {
       event: "bfc-ffc", source: "2d+3d", confidence: acon * 0.85, needs: REAR, view: gate,
       explain: "How much the shoulders rotate back towards side-on after back-foot contact." }));
+    // One camera: a shoulder line truly front-on read 232 to 235 on rendered bowlers, and the same real delivery run
+    // twice moved these by 8 to 11 degrees, more than the 10-degree bands that define a mixed action. Shown, never rated.
+    if (GATES.align) for (const m of metrics.slice(-3)) if (m.value !== null && m.reliability === "measured") {
+      Object.assign(m, { rating: "unrated", reliability: "estimate", confidence: pyMin(m.confidence, 0.25), note: m.note || ALIGN_NOTE });
+      delete m.action_type;
+    }
   }
 
   // ---------------- release ----------------
@@ -765,6 +826,10 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
     explain: "Height of the ball at release as a percentage of your height "
       + `(~${pyFormat((relH * H) / 100, 2)} m for a stature of ${pyFormat(H, 2)} m).`,
     extra: rhExtra, needs: SQUARE, view: gate }));
+  // from behind or in front the bowler is sized to about 9 points of height, and the bands are 4 points wide: the
+  // figure is shown with its error and not rated (side-on it is good to 3)
+  const rh = metrics[metrics.length - 1];
+  if (GATES.relSideOnly && !sideView && (rh.rating === "good" || rh.rating === "watch")) rh.rating = "info";
   // arm slot: angle of shoulder->wrist from vertical in the frontal plane
   let slot: number, ssrc: string, sconf: number;
   if (rearView) {
@@ -788,13 +853,18 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
       explain: "How far the head is laterally from the front foot at release. A head "
         + "falling outside the front foot ('falling away') costs accuracy and "
         + "increases side-bend.", needs: REAR, view: gate }));
+    // read 18 to 21 cm for a true 5 on rendered bowlers, and "falling away" on 11 of 13 international bowlers: shown, not rated
+    const ho = metrics[metrics.length - 1];
+    if (GATES.headInfo && (ho.rating === "good" || ho.rating === "watch" || ho.rating === "risk")) ho.rating = "info";
   }
   // ---------------- stride ----------------
   if (ffc !== null) {
-    let dx: number, stsrc: string, stconf: number;
+    let dx: number, stsrc: string, stconf: number, stSpread = 0;
     if (sideView) {
       dx = Math.abs(c.kp[ffc][s.c_fan][0] - c.kp[ffc][s.c_ban][0]) / pyMax(c.k[ffc], 1e-6);
       [stsrc, stconf] = ["2d", 0.7];
+      const gap = c.kp.map((f, t) => (100 * Math.abs(f[s.c_fan][0] - f[s.c_ban][0])) / pyMax(c.k[t], 1e-6) / H);
+      stSpread = near(gap, ffc);
     } else {
       const d = vsub(W[ffc][s.front_ankle], W[ffc][s.back_ankle]);
       dx = Math.hypot(d[0], d[1]);
@@ -802,7 +872,13 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
     }
     metrics.push(metric("stride_length_pct", "Delivery stride length", (100 * dx) / H, {
       event: "ffc", source: stsrc, confidence: stconf * conf2d(c, ffc, [s.c_fan, s.c_ban]), needs: SIDE, view: gate,
-      explain: "Distance between the ankles at front-foot contact.", extra: { metres: pyRound(dx, 2) } }));
+      spread: stSpread,
+      explain: "Distance between the ankles at front-foot contact. This is shorter than the stride length quoted in "
+        + "studies (back-foot landing to front-foot landing), because the back foot has moved on by then, so it is "
+        + "not rated against them.", extra: { metres: pyRound(dx, 2) } }));
+    const st = metrics[metrics.length - 1];
+    if (GATES.strideInfo && (st.rating === "good" || st.rating === "watch")) st.rating = "info";
+    else if (!GATES.strideInfo) st.explain = "Distance between the ankles at front-foot contact.";
   }
   // Values read at a contact that was only placed from typical timing are measured at a guessed frame: keep them
   // visible, but unrated and out of the score until the user confirms the event on the timeline.
@@ -820,6 +896,20 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
         Object.assign(m, { rating: "unrated", reliability: "estimate", confidence: pyMin(m.confidence, 0.2), note: m.note || FEET_OUT_NOTE });
       }
     }
+  }
+  // the release frame itself is an estimate (no clear swing, or put between the other arm's two tops): what is read
+  // at that frame is one too, until the user confirms it on the timeline
+  if (ev.method.br !== "user" && (((ev.confidence.br as number | undefined) ?? 1) < GATES.brSure || ev.method.br === "between_other_arm_tops")) {
+    for (const m of metrics) {
+      if ((m.event || "").split("-").includes("br") && m.value !== null && m.reliability === "measured") {
+        Object.assign(m, { rating: "unrated", reliability: "estimate", confidence: pyMin(m.confidence, 0.25), note: m.note || BR_NOTE });
+      }
+    }
+  }
+  // not a delivery at all: a number about it is not a bowling measurement
+  if (GATES.notDelivery && c.not_delivery) for (const m of metrics) if (m.value !== null) {
+    Object.assign(m, { value: null, rating: "unrated", reliability: "estimate", confidence: pyMin(m.confidence, 0.2), note: NOT_DELIVERY_NOTE });
+    for (const k of ["technique", "action_type", "metres", "flexion_after_ffc", "extension_to_br", "min_frame"]) delete m[k];
   }
   // (a reading marked down to an estimate after it was made carries no typical error: that was measured on readings that stood)
   for (const m of metrics) if (m.margin !== undefined && (m.value === null || m.reliability !== "measured")) delete m.margin;

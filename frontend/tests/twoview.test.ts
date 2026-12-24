@@ -75,7 +75,7 @@ describe("each number from the camera that sees it", () => {
     metric("back_knee_bfc", 150, "watch", SIDE),
   ]);
   const rear = clip("behind", 120, BALL, [
-    metric("front_knee_br", 120, "unrated", SIDE), metric("trunk_lateral_br", 38, "watch", REAR),
+    metric("front_knee_br", 120, "unrated", SIDE), metric("trunk_lateral_br", 50, "watch", REAR),
     metric("release_height_pct", 104, "watch", SQUARE, { confidence: 0.75 }), metric("ffc_to_br_ms", 108, "good", null),
     metric("hip_shoulder_sep_bfc", 12, "good", REAR),
   ]);
@@ -85,7 +85,7 @@ describe("each number from the camera that sees it", () => {
     expect(by.front_knee_br.from).toBe("side");
     expect(by.front_knee_br.other).toBeNull();
     expect(by.trunk_lateral_br.from).toBe("rear");
-    expect(by.trunk_lateral_br.metric.value).toBe(38);
+    expect(by.trunk_lateral_br.metric.value).toBe(50);
     // both cameras measure release height and agree: weighted by each camera's measured error (7.4 side-on, 5.4 behind)
     expect(by.release_height_pct.from).toBe("both");
     const ws = 1 / 7.4 ** 2, wr = 1 / 5.4 ** 2;
