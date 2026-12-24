@@ -1,7 +1,8 @@
+import { shownRating } from "../lib/shown";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import type { AnalysisMeta, AnalysisResult, EventKey, Metric, Rating } from "../types";
-import { EVENTS, EVENT_HEX, RATING_LABEL, VIEW_LABEL } from "../lib/constants";
+import type { AnalysisMeta, AnalysisResult, Coaching, EventKey, Metric, Rating } from "../types";
+import { EVENTS, EVENT_HEX, VIEW_LABEL } from "../lib/constants";
 import { dateTime, fmt, unitLabel } from "../lib/format";
 import { changeTolerance, improved } from "../engine/progress";
 import Header from "./Header";
@@ -180,7 +181,7 @@ export default function ComparePage({ a, b, go, overlay: startOverlay }: { a: st
                 <tr><th>Metric</th><th>{otherBowler ? "A" : "A (earlier)"}</th><th>{otherBowler ? "B" : "B (later)"}</th><th>Change (B − A)</th><th>Verdict</th></tr>
               </thead>
               <tbody>
-                {shownRows.map(({ key, a: ma, b: mb }) => <Row key={key} a={ma} b={mb} fps={Math.min(data[0]!.result.fps_real, data[1]!.result.fps_real)} judge={!otherBowler} />)}
+                {shownRows.map(({ key, a: ma, b: mb }) => <Row key={key} a={ma} b={mb} ca={data[0]!.result.coaching} cb={data[1]!.result.coaching} fps={Math.min(data[0]!.result.fps_real, data[1]!.result.fps_real)} judge={!otherBowler} />)}
               </tbody>
             </table>
           </div>
@@ -195,7 +196,7 @@ export default function ComparePage({ a, b, go, overlay: startOverlay }: { a: st
   );
 }
 
-function Row({ a, b, fps, judge = true }: { a?: Metric; b?: Metric; fps: number; judge?: boolean }) {
+function Row({ a, b, ca, cb, fps, judge = true }: { a?: Metric; b?: Metric; ca?: Coaching; cb?: Coaching; fps: number; judge?: boolean }) {
   const m = a ?? b!;
   const comparable = !!a && !!b && a.value !== null && b.value !== null && a.reliability === "measured" && b.reliability === "measured";
   const d = comparable ? (b!.value as number) - (a!.value as number) : null;
@@ -205,7 +206,9 @@ function Row({ a, b, fps, judge = true }: { a?: Metric; b?: Metric; fps: number;
   const res = changeTolerance(m.key, m.unit, fps);
   // values with a target range only ("info" ones have none, as on the player page)
   const rated = (x?: Metric) => !!x && x.rating in ORDER && ORDER[x.rating] <= 2;
-  if (judge && comparable && rated(a) && rated(b)) {
+  // (a reading its own page calls too close to call is not judged better or worse against the other clip)
+  const unsure = (x: Metric | undefined, c?: Coaching) => !!x && shownRating(c, x.key, x.rating).close;
+  if (judge && comparable && rated(a) && rated(b) && !unsure(a, ca) && !unsure(b, cb)) {
     const imp = improved(m.key, a!.value as number, b!.value as number, m.unit, fps);
     verdict = imp === true ? "better" : imp === false ? "worse"
       : a!.rating !== b!.rating && a!.rating in ORDER && b!.rating in ORDER && ORDER[a!.rating] <= 2 && ORDER[b!.rating] <= 2 ? "noise" : null;
@@ -213,7 +216,7 @@ function Row({ a, b, fps, judge = true }: { a?: Metric; b?: Metric; fps: number;
   const cell = (x: Metric | undefined, side: "A" | "B") => (
     <td className={!x || x.reliability === "estimate" ? "faint" : ""} data-label={side}>
       {x && x.value !== null ? `${fmt(x.value, 0)}${unitLabel(x.unit)}` : "–"}
-      {x && x.rating !== "unrated" && x.rating !== "info" && <span className={`chip ${x.rating}`} style={{ marginLeft: 8, height: 20, fontSize: 11, display: "inline-flex", verticalAlign: "middle" }}>{RATING_LABEL[x.rating]}</span>}
+      {x && x.rating !== "unrated" && x.rating !== "info" && <span className={`chip ${shownRating(side === "A" ? ca : cb, x.key, x.rating).cls}`} style={{ marginLeft: 8, height: 20, fontSize: 11, display: "inline-flex", verticalAlign: "middle" }}>{shownRating(side === "A" ? ca : cb, x.key, x.rating).label}</span>}
     </td>
   );
   return (

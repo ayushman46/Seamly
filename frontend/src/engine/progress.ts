@@ -173,7 +173,8 @@ export function playerProgress(player: PlayerProfile, analyses: AnalysisIn[]): P
     for (const [k, v] of Object.entries(s.metrics)) {
       if (v.reliability !== "measured") continue;
       labels[k] = { label: v.label, unit: v.unit };
-      (trends[k] ??= []).push({ id: s.id, created: s.created, value: v.value, rating: v.rating });
+      // (a reading its session called too close to call is plotted, but not coloured or chipped as good, watch or risk)
+      (trends[k] ??= []).push({ id: s.id, created: s.created, value: v.value, rating: s.close?.includes(k) ? "tooclose" : v.rating });
     }
   }
   const best: ProgressOut["best"] = {};

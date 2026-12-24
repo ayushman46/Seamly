@@ -1559,8 +1559,9 @@ that it marks four of 98 stored runs, all the same club delivery in three framin
 cut off at the top (two of them had read 126% and 130% as "measured"). Their scores go 83 -> 80, and to no score
 where too few rated readings remain. Results saved before 24 Dec that carry the not-a-delivery flag with readings
 still in them are shown as they were. The squad summary's too-close list now matches the result page's.
-Not fixed: the compare page, the player page's trend chip and the two-camera table still show a reading's stored
-rating where the result page says "too close to call".
+The compare page, the player page's trend chip and the two-camera table now carry the "too close to call" verdict
+too, and the compare page does not call such a reading better or worse (seen in a browser on the compare page only;
+the other two by type-check and reading).
 
 ## 10. Still to do
 

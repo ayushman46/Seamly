@@ -1,3 +1,4 @@
+import { shownRating } from "../lib/shown";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { AnalysisMeta, AnalysisResult, EventKey } from "../types";
@@ -463,7 +464,12 @@ function Ready({ d, go, unpair, setClipSpeed }: {
                   <tr key={x.key}>
                     <th scope="row">{x.label}{x.other && <div className="faint two-note">{readings(x)}</div>}</th>
                     <td><b>{val(x.metric)}</b></td>
-                    <td><span className={`chip ${RATING_CLS[x.metric.rating] ?? ""}`}>{x.metric.rating === "info" ? "For reference" : x.metric.rating[0].toUpperCase() + x.metric.rating.slice(1)}</span></td>
+                    <td>{(() => {
+                      // (a reading from one camera that its own page calls too close to call says so here too)
+                      const sh = x.from === "both" ? null : shownRating((x.from === "side" ? s : r).coaching, x.key, x.metric.rating);
+                      return sh?.close ? <span className="chip tooclose">{sh.label}</span>
+                        : <span className={`chip ${RATING_CLS[x.metric.rating] ?? ""}`}>{x.metric.rating === "info" ? "For reference" : x.metric.rating[0].toUpperCase() + x.metric.rating.slice(1)}</span>;
+                    })()}</td>
                   </tr>
                 ))}
               </tbody>
