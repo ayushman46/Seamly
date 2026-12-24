@@ -24,6 +24,7 @@ import { exportMesh, worldToThree } from "./body";
 import { COCO_FLIP, COCO_NAMES, H36M_FLIP, H36M_NAMES, H36M_PARENTS, PELVIS, eventsAsDict, sideForArm, toWorld,
   worldFrameDict, type Arm, type EventKey, type Events, type ViewInfo } from "./types";
 import { round } from "./util";
+import { GAPFILL, fillSeries, gapMap, momentsToReal, toFilled, toReal } from "./gapfill";
 import { LIMB, LIMB_ON, armsOnBackground, greyOf, hiddenByPicture, placeHidden, type Grey, type Witness } from "./limbseen";
 
 export const STAGES: [string, string, number][] = [
@@ -661,8 +662,20 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   // decision and the events: events.ts. The joints drawn and measured stay as read: mended in the drawing, five of
   // five frames judged blind were worse, a raised arm folded down to the hip.)
   const sig = (k: Arr3): Arr3 => mendWristSpikes(k, realFps)[0];
+  // Frames the video skipped (engine/gapfill.ts). Where a step between analysed frames is GAPFILL.step usual steps or
+  // more, whatever finds a moment in time (the arms' up-and-over, the bowling arm, the key moments) reads a copy of the
+  // series with the missing frames put back half-way between their neighbours, and each moment found is moved to the
+  // nearest frame the video has. Everything measured, drawn and stored is the real frames. `gap` is null for an
+  // evenly timed clip: `inGap` then hands back what it was given and a frame number is its own place in the copy.
+  const gap = GAPFILL.on ? gapMap(tsAll, f0, f1) : null;
+  const TF = gap ? gap.len : T;
+  const inGap = <S,>(s: S[]): S[] => (gap ? fillSeries(gap, s) : s);
+  const toF = (i: number): number => (gap ? toFilled(gap, i) : i);
+  const toR = (i: number): number => (gap ? toReal(gap, i) : i);
   let sweepLo = Math.trunc(clip(sweep.start - f0, 0, T - 1));
   let sweepHi = Math.trunc(clip(sweep.end - f0, 0, T - 1));
+  // (the same two frames in the gap-filled copy: the windows around them are counted there, where a frame is a usual step)
+  let sweepLoF = toF(sweepLo), sweepHiF = toF(sweepHi);
   let sweepSide: string | null = sweep.side;
   {
     // The scan places the delivery by the widest turn of an arm in the picture. Filmed from in front or behind,
@@ -671,8 +684,9 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
     // What shows from every side is the wrist going up and over. When either arm has a clear one near the scan's
     // window but outside it, the delivery is there: the window moves to it, and the scan's guess at the arm is dropped.
     const w = Math.trunc(0.8 * realFps);
-    const [vr, tr] = bestUpswing(sig(kpS), kc, 6, 8, 10, sweepLo - w, sweepHi + w, realFps);
-    const [vl, tl] = bestUpswing(sig(kpS), kc, 5, 7, 9, sweepLo - w, sweepHi + w, realFps);
+    const kpG = sig(inGap(kpS)), kcG = inGap(kc);
+    const [vr, tr] = bestUpswing(kpG, kcG, 6, 8, 10, sweepLoF - w, sweepHiF + w, realFps);
+    const [vl, tl] = bestUpswing(kpG, kcG, 5, 7, 9, sweepLoF - w, sweepHiF + w, realFps);
     let [v, at] = vr >= vl ? [vr, tr] : [vl, tl];
     const [v2, at2] = vr >= vl ? [vl, tl] : [vr, tr];
     // the other arm went over first, 0.15 to 0.45 s earlier and nearly as strongly: this one is the trailing arm
@@ -681,15 +695,19 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
     // (a little less clear, 3.0, is enough when the scan's own window holds no up-and-over worth the name by either
     // arm: at 25 frames a second the arm's fall after the top is three frames long and scores lower than it should,
     // and the scan had settled on the front arm's rise before the delivery, eight frames early)
-    const topIn = ([q, t]: [number, number]) => (t >= sweepLo - m && t <= sweepHi + m ? q : 0);   // (one that tops out inside the window)
-    const inside = Math.max(topIn(bestUpswing(sig(kpS), kc, 6, 8, 10, sweepLo - m, sweepHi + m, realFps)), topIn(bestUpswing(sig(kpS), kc, 5, 7, 9, sweepLo - m, sweepHi + m, realFps)));
-    if ((v >= 3.5 || (v >= 3.0 && inside < 2.5)) && (at < sweepLo - m || at > sweepHi + m)) {
-      sweepLo = Math.max(0, at - Math.trunc(0.25 * realFps));
-      sweepHi = Math.min(T - 1, at + m);
+    const topIn = ([q, t]: [number, number]) => (t >= sweepLoF - m && t <= sweepHiF + m ? q : 0);   // (one that tops out inside the window)
+    const inside = Math.max(topIn(bestUpswing(kpG, kcG, 6, 8, 10, sweepLoF - m, sweepHiF + m, realFps)), topIn(bestUpswing(kpG, kcG, 5, 7, 9, sweepLoF - m, sweepHiF + m, realFps)));
+    if ((v >= 3.5 || (v >= 3.0 && inside < 2.5)) && (at < sweepLoF - m || at > sweepHiF + m)) {
+      sweepLoF = Math.max(0, at - Math.trunc(0.25 * realFps));
+      sweepHiF = Math.min(TF - 1, at + m);
+      sweepLo = toR(sweepLoF); sweepHi = toR(sweepHiF);
       sweepSide = null;
     }
   }
   const armWindow: [number, number] = [sweepLo - Math.trunc(0.1 * realFps), sweepHi + Math.trunc(0.1 * realFps)];
+  const armWindowF: [number, number] = [sweepLoF - Math.trunc(0.1 * realFps), sweepHiF + Math.trunc(0.1 * realFps)];
+  // the bowling arm, decided on the gap-filled copy; `between` comes back in the copy's frames (it is used there)
+  const decideArm = () => decideBowlingArm(sig(inGap(kpS)), inGap(kc), inGap(P), realFps, sweepSide, armWindowF, true);
   const h2d = (s: Arr3) => s.map((f) => f.map((p) => [p[0], p[1]]));
   const c2d = (s: Arr3) => s.map((f) => f.map((p) => p[2]));
   let skel = reconstruct(X, h2d(seq), c2d(seq), height, realFps, { depthW });
@@ -697,12 +715,13 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   let labelsSwapped = false;
   let arm: Arm, armConf: number, votes: Record<string, number>;
   // (set when the arm was settled by the other arm going up twice, before and after the release: its two tops)
+  // (frames of the gap-filled copy where the video skipped frames)
   let between: [number, number] | null = null;
   if (opts.bowling_arm === "auto") {
-    [arm, armConf, votes, , between] = decideBowlingArm(sig(kpS), kc, P, realFps, sweepSide, armWindow, true);
+    [arm, armConf, votes, , between] = decideArm();
   } else {
     arm = opts.bowling_arm; armConf = 1; votes = { user: 1 };
-    const [autoArm, , av, clearTop, btw] = decideBowlingArm(sig(kpS), kc, P, realFps, sweepSide, armWindow, true);
+    const [autoArm, , av, clearTop, btw] = decideArm();
     const other = arm === "right" ? -1 : 1;
     // (the arm the user gave is the one the cues settle on themselves, by the other arm going up twice: the labels are
     // right as they stand, and the release is looked for as it is without the user's word. Without this, confirming the arm the app had chosen
@@ -780,8 +799,8 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   // from in front or behind is often the front arm; the bowling arm's own clearest up-and-over, on the refined
   // keypoints, is the better anchor when there is one.
   const anchorFor = (sd: ReturnType<typeof sideForArm>): number => {
-    const [v, at] = bestUpswing(sig(kpS), kc, sd.c_sh, sd.c_el, sd.c_wr, armWindow[0] - Math.trunc(0.2 * realFps), armWindow[1] + Math.trunc(0.15 * realFps), realFps);
-    return v >= 2.5 ? at : sweep.peak - f0;
+    const [v, at] = bestUpswing(sig(inGap(kpS)), inGap(kc), sd.c_sh, sd.c_el, sd.c_wr, armWindowF[0] - Math.trunc(0.2 * realFps), armWindowF[1] + Math.trunc(0.15 * realFps), realFps);
+    return v >= 2.5 ? at : toF(sweep.peak - f0);   // (a frame of the gap-filled copy, as detectEvents is given)
   };
   // user-edited events (absolute frame numbers) are fixed; the others are detected around them
   const fixed: Partial<Record<EventKey, number>> = {};
@@ -798,9 +817,26 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
     const forwardHint = fwdHint(P);
     const kpStab = stabilise(kpS, mot, ref);
     const bodyPx = bodyHeightPx(kpS, kc);
-    let ev = guessed(detectEvents(sig(kpS), kc, kpStab, P, side, up0, forwardHint, realFps, bodyPx, [sweepLo, sweepHi], anchorFor(side), fx, true));
+    // The key moments, found on the gap-filled copy and moved to the nearest real frames (gapfill.momentsToReal: a
+    // moment the user placed goes in as its real frame and comes back as it). Without skipped frames the copy is the
+    // series itself.
+    const fxF: Partial<Record<EventKey, number>> = {};
+    for (const [k, v] of Object.entries(fx)) fxF[k as EventKey] = toF(v as number);
+    const find = (up: number[], forward: number[]): Events => {
+      const e = detectEvents(sig(inGap(kpS)), inGap(kc), inGap(kpStab), inGap(P), side, up, forward, realFps, inGap(bodyPx), [sweepLoF, sweepHiF], anchorFor(side), fxF, true);
+      if (!gap) return e;
+      // (two moments the app keeps in order that have only one real frame between them: one is put a frame off, and marked unsure)
+      const forced: EventKey[] = [];
+      const r = momentsToReal(gap, { bfc: e.bfc, ffc: e.ffc, uah: e.uah, br: e.br, ft: e.ft }, Object.keys(fx), ORDER_RULES, forced);
+      const out: Events = { ...e, confidence: { ...e.confidence }, bfc: r.bfc ?? null, ffc: r.ffc ?? null, uah: r.uah ?? null, br: r.br as number, ft: r.ft ?? null };
+      for (const k of forced) out.confidence[k] = Math.min(out.confidence[k] ?? 0.5, 0.25);
+      if (e.bfcSettled !== undefined && e.bfcSettled !== null) out.bfcSettled = out.bfc === null ? null
+        : Math.max(out.bfc, Math.min(toR(e.bfcSettled), out.ffc !== null ? out.ffc - 1 : T - 1));   // (never at or past the front foot's landing)
+      return out;
+    };
+    let ev = guessed(find(up0, forwardHint));
     let wf = estimateWorldFrame(P, ev.ffc, ev.bfc, side.front_ankle, side.back_ankle, forwardHint, hintReliable);
-    ev = guessed(detectEvents(sig(kpS), kc, kpStab, P, side, wf.up, wf.forward, realFps, bodyPx, [sweepLo, sweepHi], anchorFor(side), fx, true));
+    ev = guessed(find(wf.up, wf.forward));
     if (edited.length) {
       reconcileAutoEvents(ev, edited, T);
       checkEventOrder(ev, edited, f0, overrides.latest_events);
@@ -864,7 +900,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
     skel = reconstruct(X, h2d(seq), c2d(seq), height, realFps, { depthW });
     P = skel.joints;
     labelsSwapped = !labelsSwapped;
-    if (opts.bowling_arm === "auto") [arm, armConf, votes, , between] = decideBowlingArm(sig(kpS), kc, P, realFps, sweepSide, armWindow, true);
+    if (opts.bowling_arm === "auto") [arm, armConf, votes, , between] = decideArm();
     else {
       // The arm and the view are separate facts. A bowling arm goes well above its shoulder around release: if after
       // the mirror the user's bowling arm never does and the other arm does, the detector had labelled the arms right
@@ -889,7 +925,8 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   // moments is not the release: the bowling arm's own swing was not read (a blurred far arm, filmed from the side).
   // The release is then put where it falls between the other arm's two tops on the clips that show both arms (0.38,
   // 0.45 and 0.47 of the way on three real clips: 0.43), marked as an estimate, and the rest is found around it.
-  if (fixed.br === undefined && (brGuess = releaseBetween(between, L.ev.br, T)) !== null) L = locate(P);
+  // (worked out in the gap-filled copy's frames, where `between` is, and moved to the nearest real frame)
+  if (fixed.br === undefined && (brGuess = ((g: number | null) => (g === null ? null : toR(g)))(releaseBetween(between, toF(L.ev.br), TF))) !== null) L = locate(P);
   // The non-bowling arm where the joints themselves say it cannot be (pose2d.armImplausible: a forearm far too long,
   // or its wrist read onto the bowling arm between landing and release): placed like an arm the picture showed was
   // not there, counted as an estimate, and the figure fitted to that. The bowling arm's joints are not touched.
@@ -937,7 +974,8 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   const gappy = droppedFrames(tsAll, f0 + Math.max(0, (ev.bfc ?? ev.ffc ?? ev.br - Math.round(0.35 * realFps)) - Math.round(0.1 * realFps)),
     f0 + Math.min(T - 1, ev.ft ?? ev.br + Math.round(0.5 * realFps)));
   const ctx: Ctx = { P, W: Wd, kp: kpS, kc, side, wf, view: view.view, fps: realFps, stature: height, k: skel.px_per_m, ev,
-    bone_lengths: skel.bone_lengths, fps_unique: fpsUnique, oblique, frame_h: frameH, not_delivery: !looksLikeDelivery, gappy };
+    bone_lengths: skel.bone_lengths, fps_unique: fpsUnique, oblique, frame_h: frameH, not_delivery: !looksLikeDelivery, gappy,
+    ...(gappy ? { times: tsAll.slice(f0, f1).map((t) => t * (fps / realFps)) } : {}) };
   const mres = compute(ctx);
   const coaching = coach(mres.metrics, oblique ? "oblique" : view.view, rep >= 0.4 ? fpsUnique : realFps);
   // a real delivery's arm turns at >~700°/s; much slower suggests a slowed-down (replay) clip
@@ -1012,6 +1050,8 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
     skeleton: { bone_lengths_m: skel.bone_lengths.map((v) => round(v, 4)), stature_m: height,
       height_source: opts.height_m ? "user" : "default", reproj_err_px_median: round(medReproj, 2) },
     mesh: mesh.info,
+    // (only where the video skipped frames: how many were put back to time the key moments. None is drawn or measured.)
+    ...(gap ? { gap_fill: { put_back: gap.putBack, step: GAPFILL.step } } : {}),
     timing_stage_a_s: meta.timing_stage_a_s,
   };
   prog.report("stage B");

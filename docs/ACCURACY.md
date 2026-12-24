@@ -1470,6 +1470,41 @@ clips are unchanged by the whole set.
 clip that ends just after the release (no fix found). A follow-through cue on a foot still in the air (no test for
 "the foot is down" works).
 
+## 9y. Videos that skip frames: the key moments are found on a gap-filled copy (2026-12-24)
+
+Phones and messaging apps sometimes drop frames. The foot landings are found from how the foot moves from frame to
+frame, so frames missing inside the delivery put both landings 90 to 330 ms early. Now, when a step between frames
+is 1.5 usual steps or more, the key moments are found on a copy of the joint series with the missing frames put back
+half-way between their neighbours, each moment is moved to the nearest real frame, and everything measured, drawn
+and stored uses real frames only (`gapfill.ts`, `GAPFILL`). Timings between moments use the frames' own times.
+
+Measured by removing frames from stored clips and comparing with the same clip's full-frame answer (mean shift, ms):
+
+| Frames removed (71 clips: 42 real, 29 rendered) | | back foot | front foot | release | arm or view changed |
+|---|---|---|---|---|---|
+| every 2nd over the delivery | before | 123 | 135 | 52 | 9 |
+| | now | 18 | 32 | 17 | 3 |
+| 2 of 3 over the delivery | before | 175 | 206 | 110 | 21 |
+| | now | 23 | 24 | 18 | 4 |
+| one 0.1 s gap | before | 78 | 93 | 20 | 1 |
+| | now | 4 | 30 | 0 | 2 |
+| 2 of 3 from 0.5 s before to 0.15 s after | before | 330 | 313 | 143 | 25 |
+| | now | 43 | 46 | 25 | 3 |
+
+364 of 411 cases better, 32 the same, 15 worse. The two bad ones: on two 30 fps clips thinned to 10 fps across the
+whole delivery the repair picks the wrong arm (without it the arm is right and the landings a third of a second
+early). Evenly timed clips are untouched: 71 of 71 stored clips byte-identical, checked by the implementer and again
+by an independent reviewer; of the stored clips only the two with real uneven timing change (one back-foot landing,
+two frames). A club clip with frames really removed from the file (every second one over 0.8 s) was run in a browser:
+landings and release at 1.20 / 1.44 / 1.60 s against 1.20 / 1.48 / 1.56 s on the full clip.
+
+Readings at the landings stay estimates on such clips, with a tip saying why. Known and not fixed: next to a missing
+frame the one-frame wrist-misread mend no longer recognises a misread (shown on synthetic joints, not on a real
+clip). No real clip on disk has frames missing inside the delivery and hand-labelled moments.
+
+Also: a ball whose bounce fell just after its last sighting was given a pitch point with no length, line or swing;
+it now has them (figures for every ball whose bounce was seen are unchanged, 85 of 85 identical).
+
 ## 10. Still to do
 
 - Telling an umpire's signal or a fielder from a bowler when the clip has no clear delivery near the camera (§9j), and the

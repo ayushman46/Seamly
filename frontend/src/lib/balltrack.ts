@@ -211,7 +211,9 @@ function residuals(th: number[], S: Setup, dt: number): number[] {
 /** The figures a fitted flight gives (used for the answer and, nudged, for the error bars). */
 function figures(th: number[], S: Setup): number[] & { sim?: Sim } {
   const tl = S.times[S.times.length - 1];
-  const sim = simulate(th, S.t0, [], 0.001, !S.free, tl);
+  // (flown as far past the last sighting as the description below flies it: a bounce that falls just after the last
+  // sighting was given a pitch point there and no length, line or swing here)
+  const sim = simulate(th, S.t0, [], 0.001, !S.free, tl + 0.3);
   const back = { cross: releaseOf(th, S) }, v = back.cross.v;
   const kmh = Math.hypot(v[0], v[1], v[2]) * KMH;
   const b = sim.bounce;

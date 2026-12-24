@@ -227,6 +227,7 @@ export interface Ctx {
   fps_unique?: number | null;   // distinct frames per real second (repeated frames add no information)
   oblique?: boolean;            // camera well off the pitch line: no plane-specific measurement is rated
   frame_h?: number | null;      // picture height in keypoint pixels (to tell a hand above the frame)
+  times?: number[];             // real seconds of each analysed frame; given only when frames were skipped (timings then use them)
   gappy?: boolean;              // the video skipped frames between the back foot landing and the follow-through (pipeline's check)
   not_delivery?: boolean;       // the clip does not look like a bowling delivery (pipeline's check): nothing is measured
 }
@@ -647,8 +648,14 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
       return { rating: "unrated", reliability: "estimate", note: rearNote, confidence: 0.3 };
     return null;
   };
+  // time from one moment to the next: frames times the usual step, or, where the video skipped frames, the frames'
+  // own times (counting frames there came up short by the ones that are missing)
+  const between = (a: number, b: number): number => {
+    const ta = c.times?.[a], tb = c.times?.[b];
+    return c.gappy && ta !== undefined && tb !== undefined && Number.isFinite(tb - ta) ? (tb - ta) * 1000 : (b - a) * ms;
+  };
   if (bfc !== null && ffc !== null && ffc > bfc) {
-    metrics.push(metric("bfc_to_ffc_ms", "Back-foot to front-foot contact", (ffc - bfc) * ms, {
+    metrics.push(metric("bfc_to_ffc_ms", "Back-foot to front-foot contact", between(bfc, ffc), {
       event: "bfc-ffc", source: "events", confidence: pyMin(evConf("bfc"), evConf("ffc")), decimals: 0,
       tolerance: resMs, explain: "Duration of the delivery stride. Reported ± one frame "
         + `(${pyFormat(resMs, 0)} ms for this footage).`,
@@ -656,7 +663,7 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
     timed(metrics[metrics.length - 1]);
   }
   if (ffc !== null && br > ffc) {
-    metrics.push(metric("ffc_to_br_ms", "Front-foot contact to release", (br - ffc) * ms, {
+    metrics.push(metric("ffc_to_br_ms", "Front-foot contact to release", between(ffc, br), {
       event: "ffc-br", source: "events", confidence: pyMin(evConf("ffc"), evConf("br")), decimals: 0,
       tolerance: resMs, explain: "How quickly you go from landing to letting the ball go. Shorter "
         + "(with a stable front leg) usually means better energy transfer.",
