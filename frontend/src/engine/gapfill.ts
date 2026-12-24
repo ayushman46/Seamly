@@ -16,8 +16,8 @@
  * the landings are a third of a second early); the arm or view changed less often with it than without in three of the
  * four ways frames were removed. Readings at the landings stay estimates on such clips (metrics GATES.gappy).
  * `step`: a step this many usual steps long, or longer, has frames missing. `max`: the most steps one gap is split
- * into (a longer pause is a cut, not skipped frames). */
-export const GAPFILL = { on: true, step: 1.5, max: 12 };
+ * into (a longer pause is a cut, not skipped frames). `mendSpan`: see `closeInTime`. */
+export const GAPFILL = { on: true, step: 1.5, max: 12, mendSpan: 0.08 };
 
 export type EventName = "bfc" | "ffc" | "uah" | "br" | "ft";
 const ORDER: EventName[] = ["bfc", "ffc", "uah", "br", "ft"];
@@ -182,4 +182,19 @@ export function momentsToReal(g: GapMap, m: Partial<Record<EventName, number | n
     if (k !== null) out[k] = null;
   }
   return out;
+}
+
+/** Of the frames in `frames`, those whose two neighbours are no more than `span` seconds apart (`ts`: the frames'
+ * times in real seconds).
+ *
+ * For the one-frame wrist misread (events.mendWristSpikes) on a clip that skipped frames. The mend runs on the
+ * gap-filled copy, and there a put-back frame beside a misread sits half-way up it: the misread is two frames wide,
+ * is not mended, and reads as an arm going up and over. So a misread the real frames show is mended on the real
+ * frames first, but only where its neighbours are this close: 0.08 s is two steps at 25 frames a second, the slowest
+ * rate the one-frame rule was checked at (a true release holds the wrist up for two frames there). Further apart, a
+ * true release is itself one frame wide and cannot be told from a misread: mending every such frame on the real
+ * frames gave the wrong arm or a release a third of a second out on 58 of 411 stored clips with frames removed, so
+ * those are left to the copy as before. On those 411 this rule changes nothing. */
+export function closeInTime(ts: number[], frames: readonly number[], span: number = GAPFILL.mendSpan): number[] {
+  return frames.filter((t) => t >= 1 && t + 1 < ts.length && ts[t + 1] - ts[t - 1] <= span + 1e-6);
 }

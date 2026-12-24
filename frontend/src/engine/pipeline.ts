@@ -24,7 +24,7 @@ import { exportMesh, worldToThree } from "./body";
 import { COCO_FLIP, COCO_NAMES, H36M_FLIP, H36M_NAMES, H36M_PARENTS, PELVIS, eventsAsDict, sideForArm, toWorld,
   worldFrameDict, type Arm, type EventKey, type Events, type ViewInfo } from "./types";
 import { round } from "./util";
-import { GAPFILL, fillSeries, gapMap, momentsToReal, toFilled, toReal } from "./gapfill";
+import { GAPFILL, closeInTime, fillSeries, gapMap, momentsToReal, toFilled, toReal } from "./gapfill";
 import { LIMB, LIMB_ON, armsOnBackground, greyOf, hiddenByPicture, placeHidden, type Grey, type Witness } from "./limbseen";
 
 export const STAGES: [string, string, number][] = [
@@ -670,6 +670,14 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   const gap = GAPFILL.on ? gapMap(tsAll, f0, f1) : null;
   const TF = gap ? gap.len : T;
   const inGap = <S,>(s: S[]): S[] => (gap ? fillSeries(gap, s) : s);
+  // (the one-frame wrist mend, for whatever times a moment: on the copy, after a misread with a skipped frame beside it
+  // and close neighbours has been mended on the real frames, which the copy cannot show: gapfill.closeInTime)
+  const sigGap = (k: Arr3): Arr3 => {
+    if (!gap) return sig(k);
+    const [m, at] = mendWristSpikes(k, realFps);
+    const near = closeInTime(tsAll.slice(f0, f1).map((t) => t / opts.slowmo_factor), at);
+    return sig(inGap(near.length ? k.map((f, t) => (near.includes(t) ? m[t] : f)) : k));
+  };
   const toF = (i: number): number => (gap ? toFilled(gap, i) : i);
   const toR = (i: number): number => (gap ? toReal(gap, i) : i);
   let sweepLo = Math.trunc(clip(sweep.start - f0, 0, T - 1));
@@ -684,7 +692,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
     // What shows from every side is the wrist going up and over. When either arm has a clear one near the scan's
     // window but outside it, the delivery is there: the window moves to it, and the scan's guess at the arm is dropped.
     const w = Math.trunc(0.8 * realFps);
-    const kpG = sig(inGap(kpS)), kcG = inGap(kc);
+    const kpG = sigGap(kpS), kcG = inGap(kc);
     const [vr, tr] = bestUpswing(kpG, kcG, 6, 8, 10, sweepLoF - w, sweepHiF + w, realFps);
     const [vl, tl] = bestUpswing(kpG, kcG, 5, 7, 9, sweepLoF - w, sweepHiF + w, realFps);
     let [v, at] = vr >= vl ? [vr, tr] : [vl, tl];
@@ -707,7 +715,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   const armWindow: [number, number] = [sweepLo - Math.trunc(0.1 * realFps), sweepHi + Math.trunc(0.1 * realFps)];
   const armWindowF: [number, number] = [sweepLoF - Math.trunc(0.1 * realFps), sweepHiF + Math.trunc(0.1 * realFps)];
   // the bowling arm, decided on the gap-filled copy; `between` comes back in the copy's frames (it is used there)
-  const decideArm = () => decideBowlingArm(sig(inGap(kpS)), inGap(kc), inGap(P), realFps, sweepSide, armWindowF, true);
+  const decideArm = () => decideBowlingArm(sigGap(kpS), inGap(kc), inGap(P), realFps, sweepSide, armWindowF, true);
   const h2d = (s: Arr3) => s.map((f) => f.map((p) => [p[0], p[1]]));
   const c2d = (s: Arr3) => s.map((f) => f.map((p) => p[2]));
   let skel = reconstruct(X, h2d(seq), c2d(seq), height, realFps, { depthW });
@@ -799,7 +807,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   // from in front or behind is often the front arm; the bowling arm's own clearest up-and-over, on the refined
   // keypoints, is the better anchor when there is one.
   const anchorFor = (sd: ReturnType<typeof sideForArm>): number => {
-    const [v, at] = bestUpswing(sig(inGap(kpS)), inGap(kc), sd.c_sh, sd.c_el, sd.c_wr, armWindowF[0] - Math.trunc(0.2 * realFps), armWindowF[1] + Math.trunc(0.15 * realFps), realFps);
+    const [v, at] = bestUpswing(sigGap(kpS), inGap(kc), sd.c_sh, sd.c_el, sd.c_wr, armWindowF[0] - Math.trunc(0.2 * realFps), armWindowF[1] + Math.trunc(0.15 * realFps), realFps);
     return v >= 2.5 ? at : toF(sweep.peak - f0);   // (a frame of the gap-filled copy, as detectEvents is given)
   };
   // user-edited events (absolute frame numbers) are fixed; the others are detected around them
@@ -823,7 +831,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
     const fxF: Partial<Record<EventKey, number>> = {};
     for (const [k, v] of Object.entries(fx)) fxF[k as EventKey] = toF(v as number);
     const find = (up: number[], forward: number[]): Events => {
-      const e = detectEvents(sig(inGap(kpS)), inGap(kc), inGap(kpStab), inGap(P), side, up, forward, realFps, inGap(bodyPx), [sweepLoF, sweepHiF], anchorFor(side), fxF, true);
+      const e = detectEvents(sigGap(kpS), inGap(kc), inGap(kpStab), inGap(P), side, up, forward, realFps, inGap(bodyPx), [sweepLoF, sweepHiF], anchorFor(side), fxF, true);
       if (!gap) return e;
       // (two moments the app keeps in order that have only one real frame between them: one is put a frame off, and marked unsure)
       const forced: EventKey[] = [];

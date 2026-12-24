@@ -1,7 +1,7 @@
 /** Frames a video skipped, put back for the timing (engine/gapfill.ts). Synthetic data only. */
 import { describe, expect, it } from "vitest";
-import { GAPFILL, fillSeries, gapMap, momentsToReal, toFilled, toReal, usualStep } from "../src/engine/gapfill";
-import { detectEvents } from "../src/engine/events";
+import { GAPFILL, closeInTime, fillSeries, gapMap, momentsToReal, toFilled, toReal, usualStep } from "../src/engine/gapfill";
+import { bestUpswing, detectEvents, mendWristSpikes } from "../src/engine/events";
 import { sideForArm } from "../src/engine/types";
 import type { Arr2, Arr3 } from "../src/engine/nd";
 
@@ -297,5 +297,56 @@ describe("moments left on the wrong side of one another", () => {
         if (rx != null && ry != null) expect(rx).toBeLessThanOrEqual(ry);
       }
     }
+  });
+});
+
+describe("a wrist misread for one frame beside a skipped frame", () => {
+  // a figure standing with its arms down, the right wrist read straight up at frame 20 only. Made up.
+  const figure = (n: number) => Array.from({ length: n }, (_, t) => {
+    const f = Array.from({ length: 17 }, () => [300, 300]);
+    f[5] = [290, 200]; f[6] = [310, 200]; f[11] = [290, 400]; f[12] = [310, 400];
+    f[7] = [285, 260]; f[9] = [283, 320]; f[8] = [315, 260]; f[10] = [317, 320];
+    if (t === 20) { f[8] = [315, 140]; f[10] = [317, 80]; }
+    return f;
+  });
+  /** how clear an up-and-over the right arm shows once the moments' series is made: [as the copy alone mends it, with close misreads mended on the real frames first] */
+  const score = (fps: number, gone: number[]): [number, number] => {
+    const ts = Array.from({ length: 60 }, (_, i) => i / fps).filter((_, i) => !gone.includes(i));
+    const kp: Arr3 = figure(60).filter((_, i) => !gone.includes(i)), kc: Arr2 = kp.map(() => new Array(17).fill(0.9));
+    const g = gapMap(ts, 0, ts.length);
+    const fill = <S,>(s: S[]): S[] => (g ? fillSeries(g, s) : s);
+    const top = (k: Arr3) => bestUpswing(mendWristSpikes(fill(k), fps)[0], fill(kc), 6, 8, 10, 0, fill(k).length - 1, fps)[0];
+    const [m, at] = mendWristSpikes(kp, fps), near = closeInTime(ts, at);
+    return [top(kp), top(kp.map((f, t) => (near.includes(t) ? m[t] : f)))];
+  };
+  it("is mended as on any clip when no frame is missing beside it", () => {
+    expect(score(60, [])).toEqual([0, 0]);
+    expect(score(60, [40])).toEqual([0, 0]);
+  });
+  it("is not mended by the copy alone when a frame is missing beside it: it reads as an arm going up and over", () => {
+    expect(score(60, [21])[0]).toBeGreaterThan(3.5);
+    expect(score(60, [19])[0]).toBeGreaterThan(3.5);
+    expect(score(120, [21, 22])[0]).toBeGreaterThan(3.5);
+  });
+  it("is mended on the real frames first where the frames either side of it are within 0.08 s of each other", () => {
+    expect(score(60, [21])[1]).toBe(0);          // 50 ms from the frame before it to the frame after
+    expect(score(60, [19])[1]).toBe(0);
+    expect(score(50, [21])[1]).toBe(0);          // 60 ms
+    expect(score(120, [21, 22])[1]).toBe(0);     // two frames missing at 120 a second: 33 ms
+    expect(score(240, [18, 19, 21, 22, 23])[1]).toBe(0);
+  });
+  it("is left to the copy where they are further apart: there a true release is one frame wide too", () => {
+    for (const [fps, gone] of [[30, [21]], [25, [19]], [60, [21, 22, 23, 24]]] as [number, number[]][]) {
+      const [copy, both] = score(fps, gone);
+      expect(both).toBe(copy);
+      expect(copy).toBeGreaterThan(3.5);
+    }
+  });
+  it("closeInTime keeps only frames with both neighbours and those neighbours close", () => {
+    const ts = [0, 0.02, 0.04, 0.10, 0.12, 0.20, 0.30];
+    expect(closeInTime(ts, [0, 1, 2, 3, 4, 5, 6])).toEqual([1, 2, 3]);   // spans 0.04, 0.08, 0.08; then 0.10, 0.18; ends have one neighbour
+    expect(closeInTime(ts, [4], 0.1)).toEqual([4]);
+    expect(closeInTime(ts, [])).toEqual([]);
+    expect(GAPFILL.mendSpan).toBe(0.08);
   });
 });

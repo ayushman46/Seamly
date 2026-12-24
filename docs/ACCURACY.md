@@ -1498,9 +1498,11 @@ by an independent reviewer; of the stored clips only the two with real uneven ti
 two frames). A club clip with frames really removed from the file (every second one over 0.8 s) was run in a browser:
 landings and release at 1.20 / 1.44 / 1.60 s against 1.20 / 1.48 / 1.56 s on the full clip.
 
-Readings at the landings stay estimates on such clips, with a tip saying why. Known and not fixed: next to a missing
-frame the one-frame wrist-misread mend no longer recognises a misread (shown on synthetic joints, not on a real
-clip). No real clip on disk has frames missing inside the delivery and hand-labelled moments.
+Readings at the landings stay estimates on such clips, with a tip saying why. Next to a missing frame the one-frame wrist-misread mend did not recognise a misread (shown on
+synthetic joints, not on a real clip). It is now mended on the real frames first where the misread's two neighbours
+are within 0.08 s of each other, which covers a missing frame at 50 fps and above; at 30 fps it is left as it was,
+because there a true release is itself one frame wide (mending on real frames first everywhere made 58 of 411
+removed-frame cases worse and 1 better). The rule kept changes none of the 411 cases nor any stored clip. No real clip on disk has frames missing inside the delivery and hand-labelled moments.
 
 Also: a ball whose bounce fell just after its last sighting was given a pitch point with no length, line or swing;
 it now has them (figures for every ball whose bounce was seen are unchanged, 85 of 85 identical).
