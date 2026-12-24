@@ -13,7 +13,7 @@ import { Lifter, cocoToH36m } from "./lifter";
 import { FrameSource, repeatedFraction, segmentShots, signature, sigDistance, videoInfoDict,
   type Signature, type VideoInfo } from "./video";
 import { IDENTITY, MotionEstimator, appearance, detectionsByTrack, toGrey, track, type FrameDets, FLOW_SIZE } from "./tracking";
-import { bowlerFirst, bowlerLead, isDelivery, offerNear, scoreTracks, trackScoreDict, type Detection, type TrackScore, type TrackScoreDict } from "./bowler";
+import { bowlerFirst, bowlerLead, deliverySigns, isDelivery, notADelivery, offerNear, scoreTracks, trackScoreDict, type Detection, type TrackScore, type TrackScoreDict } from "./bowler";
 import { ARMNET, loadArmNet, traceArms } from "./armnet";
 import { armImplausible, IMPL, assemble, bodyHeightPx, fixArmGlitches, fixSwaps, hampel, interpolateGaps, mendLostArms, MEND, smoothKeypoints } from "./pose2d";
 import { armPeakSpeed, bestUpswing, classifyView, decideBowlingArm, detectEvents, facingDirection, mendWristSpikes, releaseBetween, sizeTrend, stabilise, strideAcross, wristLift } from "./events";
@@ -967,18 +967,13 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   const fpsUnique = realFps * (1 - rep);
   const frameH = meta.video.height;
   // (worked out before the measurements: a clip that is not a delivery has none)
-  let looksLikeDelivery = true;
+  let notDelivery: ReturnType<typeof notADelivery> = null;
   {
     const bhs = bodyHeightPx(kpS, kc).slice().sort((a, b) => a - b), bodyH = bhs[bhs.length >> 1] || 0;
-    if (bodyH > 0) {
-      let lift = -Infinity, stride = 0;
-      for (let t = Math.max(0, ev.br - 3); t <= Math.min(T - 1, ev.br + 3); t++) lift = Math.max(lift, (kpS[t][side.c_sh][1] - kpS[t][side.c_wr][1]) / bodyH);
-      for (let t = Math.max(0, ev.br - Math.round(0.4 * realFps)); t <= ev.br; t++) stride = Math.max(stride, Math.hypot(kpS[t][15][0] - kpS[t][16][0], kpS[t][15][1] - kpS[t][16][1]) / bodyH);
-      if (lift < 0.2 && stride < 0.15) {
-        looksLikeDelivery = false;
-      }
-    }
+    // (a release the user placed is not doubted for being unsure)
+    if (bodyH > 0) notDelivery = notADelivery(deliverySigns(kpS, bodyH, ev.br, realFps, side.c_sh, side.c_wr), ev.method.br === "user" ? null : ev.confidence.br ?? 1);
   }
+  const looksLikeDelivery = notDelivery === null;
   const gappy = droppedFrames(tsAll, f0 + Math.max(0, (ev.bfc ?? ev.ffc ?? ev.br - Math.round(0.35 * realFps)) - Math.round(0.1 * realFps)),
     f0 + Math.min(T - 1, ev.ft ?? ev.br + Math.round(0.5 * realFps)));
   const ctx: Ctx = { P, W: Wd, kp: kpS, kc, side, wf, view: view.view, fps: realFps, stature: height, k: skel.px_per_m, ev,
@@ -1015,8 +1010,13 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   // just before it. When neither is so (the hand never a fifth of the body's height above the shoulder, the feet
   // never more than 0.15 of it apart), the clip is someone standing or walking: a fielder, an umpire, a bowler
   // walking back. Of 39 real clips, the two this catches were both such (rated 2 out of 10 by eye); every real
-  // delivery clears one bar or the other.
-  if (!looksLikeDelivery) coaching.capture_tips.unshift("This does not look like a bowling delivery: the person Seamly followed never lifts a hand well above the shoulder or takes a stride. It may have followed a fielder or an umpire, or the clip may not contain the delivery. Check the skeleton is on the bowler, and trim the clip to one delivery.");
+  // delivery clears one bar or the other. Two more cases where no clear arm swing was read: see `notADelivery`.
+  if (notDelivery) coaching.capture_tips.unshift("This does not look like a bowling delivery: the person Seamly followed "
+    + (notDelivery === "still" ? "never lifts a hand well above the shoulder or takes a stride"
+      : notDelivery === "no_swing" ? "makes no clear arm swing and never lifts a hand well above the shoulder"
+        : "makes no clear arm swing and keeps both hands together, as on a bat")
+    + ". It may have followed " + (notDelivery === "together" ? "the batter" : "a fielder or an umpire")
+    + ", or the clip may not contain the delivery. Check the skeleton is on the bowler, and trim the clip to one delivery.");
   if (handOutOfFrame(kpS, side.c_wr, ev.br, frameH)) coaching.capture_tips.unshift(HAND_OUT_TIP);
   prog.stage("mesh", 0.1);
   const mesh = await exportMesh(Wd, height, overrides.gender ?? meta.options.gender ?? 0, arm);

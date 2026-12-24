@@ -277,3 +277,45 @@ export function offerNear(deliveries: TrackScore[], scores: TrackScore[]): Track
   if (!SELECT.offer) return deliveries;
   return [...deliveries, ...scores.filter((s) => !deliveries.includes(s) && nearDelivery(s))];
 }
+
+/** What the followed person did around the release, in body heights (`bodyH` pixels): `lift`, the bowling wrist's
+ * highest above its shoulder within three frames of the release; `stride`, the feet's widest apart in the 0.4 s up to
+ * it; `anyLift`, either wrist's highest above its own shoulder from 0.5 s before the release to 0.1 s after;
+ * `apart`, the two wrists' furthest from each other from 0.3 s before the release to 0.1 s after. */
+export interface DeliverySigns { lift: number; stride: number; anyLift: number; apart: number }
+
+export function deliverySigns(kp: number[][][], bodyH: number, br: number, fps: number, sh: number, wr: number): DeliverySigns {
+  const T = kp.length, d = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  let lift = -Infinity, stride = 0, anyLift = -Infinity, apart = 0;
+  for (let t = Math.max(0, br - 3); t <= Math.min(T - 1, br + 3); t++) lift = Math.max(lift, (kp[t][sh][1] - kp[t][wr][1]) / bodyH);
+  for (let t = Math.max(0, br - Math.round(0.4 * fps)); t <= Math.min(T - 1, br); t++) stride = Math.max(stride, d(kp[t][15], kp[t][16]) / bodyH);
+  const hi = Math.min(T - 1, br + Math.round(0.1 * fps));
+  for (let t = Math.max(0, br - Math.round(0.5 * fps)); t <= hi; t++)
+    anyLift = Math.max(anyLift, (kp[t][L_SH][1] - kp[t][L_WR][1]) / bodyH, (kp[t][R_SH][1] - kp[t][R_WR][1]) / bodyH);
+  for (let t = Math.max(0, br - Math.round(0.3 * fps)); t <= hi; t++) apart = Math.max(apart, d(kp[t][L_WR], kp[t][R_WR]) / bodyH);
+  return { lift, stride, anyLift, apart };
+}
+
+/** (switches for the accuracy loop) The bars of `notADelivery`. `noSwing` and `together` switch its second and third
+ * rule; `sure` is the release confidence under which the release counts as "no clear arm swing was read" (the same
+ * 0.5 under which the measurements at the release are already shown as estimates). */
+export const DELIVERY = { lift: 0.2, stride: 0.15, noSwing: true, together: true, sure: 0.5, apart: 0.3 };
+
+/** Why the followed person is not bowling, or null when nothing says so. `brConf` is the release's confidence, or
+ * null when the user placed the release (then only the first rule is asked).
+ * - "still": the bowling hand never a fifth of the body's height above the shoulder and the feet never 0.15 of it
+ *   apart: someone standing (the rule the app already had).
+ * - "no_swing": no clear arm swing was read at the release, and neither hand got a fifth of the body's height above
+ *   its shoulder in the half second up to it: someone walking has the stride that passes the first rule. Measured on
+ *   the stored real and rendered clips: fires on one, a fielder walking away while the video fades out (neither hand
+ *   above 0.11); where the bowler is followed the lowest with an unsure release is 0.29 (a nets bowler from behind).
+ * - "together": no clear arm swing was read, and the two hands were never 0.3 of the body's height apart from 0.3 s
+ *   before the release to just after: both hands on a bat. Fires on one stored clip, a batter's shot (0.22); where
+ *   the bowler is followed the lowest with an unsure release is 0.63, and 0.25 over all (that one's swing was clear). */
+export function notADelivery(s: DeliverySigns, brConf: number | null): "still" | "no_swing" | "together" | null {
+  if (s.lift < DELIVERY.lift && s.stride < DELIVERY.stride) return "still";
+  if (brConf === null || brConf >= DELIVERY.sure) return null;
+  if (DELIVERY.noSwing && s.anyLift < DELIVERY.lift) return "no_swing";
+  if (DELIVERY.together && s.apart < DELIVERY.apart) return "together";
+  return null;
+}

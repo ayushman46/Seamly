@@ -52,7 +52,7 @@ describe.each(FIXTURES)("bowler parity: %s", (name) => {
 });
 
 // ---- made-up people: who is, and is not, a bowler ----
-import { SELECT, armsUp, bothArmsUp, offerNear } from "../src/engine/bowler";
+import { DELIVERY, SELECT, armsUp, bothArmsUp, deliverySigns, notADelivery, offerNear } from "../src/engine/bowler";
 import type { TrackScore } from "../src/engine/bowler";
 
 /** A standing person 300 px tall whose right wrist turns a full circle about the shoulder in 12 frames (30 a second).
@@ -131,5 +131,87 @@ describe("near-deliveries can be offered after the deliveries", () => {
   it("can be switched off", () => {
     const was = SELECT.offer; SELECT.offer = false;
     try { expect(offerNear([delivery], scores)).toEqual([delivery]); } finally { SELECT.offer = was; }
+  });
+});
+
+describe("is the followed person bowling? (deliverySigns, notADelivery)", () => {
+  // a stick figure 200 px tall (shoulders at y 100, hips 180, ankles 260: body height 160 / 0.8 = 200), 30 frames a second
+  const H = 200, FPS = 30, BR = 20;
+  type Pose = { lw: [number, number]; rw: [number, number]; feet?: number };
+  const frame = (p: Pose): number[][] => {
+    const k = Array.from({ length: 17 }, () => [100, 100]);
+    k[5] = [110, 100]; k[6] = [90, 100]; k[9] = [110 + p.lw[0], 100 + p.lw[1]]; k[10] = [90 + p.rw[0], 100 + p.rw[1]];
+    k[11] = [108, 180]; k[12] = [92, 180]; k[15] = [100 + (p.feet ?? 0) / 2, 260]; k[16] = [100 - (p.feet ?? 0) / 2, 260];
+    return k;
+  };
+  const clip = (at: (t: number) => Pose) => Array.from({ length: 30 }, (_, t) => frame(at(t)));
+  const signs = (kp: number[][][]) => deliverySigns(kp, H, BR, FPS, 6, 10);
+  // a bowler: right hand 0.4 of the body above the shoulder at release, left hand down at the hip, a 0.4 stride
+  const bowler = clip((t) => ({ rw: [0, t >= 18 && t <= 22 ? -80 : 60], lw: [0, 70], feet: t >= 12 && t <= 20 ? 80 : 20 }));
+  // walking: hands by the hips, the right one coming up to the face (0.1 above the shoulder), a 0.22 step
+  const walker = clip((t) => ({ rw: [10, t >= 16 ? -20 : 70], lw: [0, 70], feet: t % 8 < 4 ? 44 : 10 }));
+  // a batter: both hands on the handle, lifted 0.25 above the shoulders then swung down, feet 0.13 apart
+  const batter = clip((t) => ({ rw: [14, t < 17 ? 40 : t < 21 ? -50 : 60], lw: [-2, t < 17 ? 44 : t < 21 ? -46 : 64], feet: 26 }));
+  // standing: nothing moves
+  const stander = clip(() => ({ rw: [0, 70], lw: [0, 70], feet: 20 }));
+
+  it("measures the four signs in body heights", () => {
+    const s = signs(bowler);
+    expect(s.lift).toBeCloseTo(0.4, 6); expect(s.stride).toBeCloseTo(0.4, 6); expect(s.anyLift).toBeCloseTo(0.4, 6);
+    expect(s.apart).toBeCloseTo(Math.hypot(20, 150) / H, 6);
+    const w = signs(walker);
+    expect(w.anyLift).toBeCloseTo(0.1, 6); expect(w.stride).toBeCloseTo(0.22, 6);
+    expect(signs(batter).apart).toBeLessThan(0.05);
+  });
+
+  it("looks only near the release: a hand that was up a second earlier does not count", () => {
+    const early = clip((t) => ({ rw: [0, t < 3 ? -80 : 60], lw: [0, 70], feet: 44 }));
+    expect(signs(early).anyLift).toBeLessThan(0);
+    // and a clip that ends at the release frame, or starts on it, is read without running off its ends
+    expect(Number.isFinite(deliverySigns(bowler, H, 29, FPS, 6, 10).apart)).toBe(true);
+    expect(Number.isFinite(deliverySigns(bowler, H, 0, FPS, 6, 10).lift)).toBe(true);
+  });
+
+  it("a bowler is a delivery whatever the release confidence", () => {
+    for (const c of [0.15, 0.27, 0.9, null]) expect(notADelivery(signs(bowler), c)).toBeNull();
+  });
+
+  it("someone standing still is not a delivery, with any release confidence, also a user-placed release", () => {
+    for (const c of [0.2, 0.95, null]) expect(notADelivery(signs(stander), c)).toBe("still");
+  });
+
+  it("someone walking with no clear arm swing is not a delivery; with a clear swing or a user-placed release nothing is said", () => {
+    expect(notADelivery(signs(walker), 0.27)).toBe("no_swing");
+    expect(notADelivery(signs(walker), 0.49)).toBe("no_swing");
+    expect(notADelivery(signs(walker), 0.5)).toBeNull();
+    expect(notADelivery(signs(walker), 0.9)).toBeNull();
+    expect(notADelivery(signs(walker), null)).toBeNull();
+  });
+
+  it("both hands together with no clear arm swing is a batter; with a clear swing nothing is said", () => {
+    expect(signs(batter).anyLift).toBeGreaterThan(0.2);   // the bat is lifted: the walking rule does not answer for it
+    expect(notADelivery(signs(batter), 0.27)).toBe("together");
+    expect(notADelivery(signs(batter), 0.8)).toBeNull();
+    expect(notADelivery(signs(batter), null)).toBeNull();
+  });
+
+  it("a bowler whose release was unsure but whose hands part or rise is left alone", () => {
+    // from behind, the arm foreshortened: bowling hand only 0.1 above the shoulder, but the front arm reached 0.3 up
+    const behind = clip((t) => ({ rw: [0, t >= 18 ? -20 : 50], lw: [0, t >= 8 && t <= 14 ? -60 : 70], feet: 50 }));
+    expect(signs(behind).lift).toBeLessThan(0.2);
+    expect(notADelivery(signs(behind), 0.2)).toBeNull();
+  });
+
+  it("each of the two rules can be switched off", () => {
+    const was = { ...DELIVERY };
+    try {
+      DELIVERY.noSwing = false;
+      expect(notADelivery(signs(walker), 0.27)).toBeNull();
+      expect(notADelivery(signs(batter), 0.27)).toBe("together");
+      DELIVERY.noSwing = true; DELIVERY.together = false;
+      expect(notADelivery(signs(batter), 0.27)).toBeNull();
+      expect(notADelivery(signs(walker), 0.27)).toBe("no_swing");
+      expect(notADelivery(signs(stander), 0.27)).toBe("still");
+    } finally { Object.assign(DELIVERY, was); }
   });
 });

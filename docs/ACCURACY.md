@@ -1507,6 +1507,21 @@ removed-frame cases worse and 1 better). The rule kept changes none of the 411 c
 Also: a ball whose bounce fell just after its last sighting was given a pitch point with no length, line or swing;
 it now has them (figures for every ball whose bounce was seen are unchanged, 85 of 85 identical).
 
+## 9z. A person who is not bowling is no longer presented as a delivery (2026-12-24)
+
+Three real clips of 43 follow someone who is not the bowler (a batter, two fielders). No rule was found that picks
+the real bowler first without changing a clip that is right, so who is followed is unchanged. What changed is that
+two more of them are now told apart from a delivery and nothing is measured on them (`bowler.ts` `DELIVERY`,
+`notADelivery`): when the release itself was read as unsure (under 0.5), the clip is not a delivery if neither hand
+goes a fifth of the body's height above its shoulder around the release (a fielder walking), or if the two wrists are
+never 0.3 of the body's height apart (both hands on a bat). A release the user placed is never doubted.
+
+Replayed on 424 stored runs (73 clips on two pose models, plus others): the two new rules fire on those two clips
+and on no clip where the bowler is followed (nearest: 0.29 against the 0.2 bar, 0.63 against 0.3). All three wrong
+clips now show the warning with every reading withheld. Each new rule rests on one wrong clip, and only three right
+clips have an unsure release to test the bars against, so a real bowler with an unsure release and a very low arm
+could be warned wrongly; that was not seen.
+
 ## 10. Still to do
 
 - Telling an umpire's signal or a fielder from a bowler when the clip has no clear delivery near the camera (§9j), and the
