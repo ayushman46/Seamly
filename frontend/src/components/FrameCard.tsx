@@ -1,5 +1,6 @@
 import type { AnalysisResult, EventKey } from "../types";
-import { EVENTS, EVENT_HEX, SERIES_INFO, measuredForView } from "../lib/constants";
+import { EVENTS, EVENT_HEX } from "../lib/constants";
+import { frameReading, notDelivery } from "../lib/shown";
 import { fmt, realSec, unitLabel } from "../lib/format";
 import { IChevronRight } from "./Icons";
 
@@ -17,6 +18,8 @@ export default function FrameCard({ result, frame, onOpen, onConfirm, busy }: {
   const keys = result.view.view === "side_on"
     ? (elbowOk ? KEYS_SIDE : KEYS_SIDE.map((k) => (k === "elbow_flexion_2d" ? "bowling_wrist_height_pct" : k)))
     : KEYS_REAR;
+  // a clip that is not a delivery has no release to read against: the frame's angles are shown, not as key moments
+  const notDel = notDelivery(result);
   const atEvent = EVENTS.find((e) => result.events[e.key]?.frame === frame);
   // Foot contacts that were estimated (or are hard to see from this camera angle) can be confirmed on the frame
   // the foot really lands: offer it whenever the player is near one (~0.15 s), not only exactly on it.
@@ -31,8 +34,8 @@ export default function FrameCard({ result, frame, onOpen, onConfirm, busy }: {
       <div className="row wrap" style={{ marginBottom: 12, gap: 8 }}>
         <div role="heading" aria-level={2} className="card-title" style={{ margin: 0 }}>At this frame</div>
         <span className="chip mono">f {frame}</span>
-        {rel !== null && Math.round(rel * 1000) !== 0 && <span className="chip mono">{`${rel > 0 ? "+" : "−"}${Math.abs(Math.round(rel * 1000))} ms vs release`}</span>}
-        {atEvent && <span className="chip" style={{ borderColor: EVENT_HEX[atEvent.key], color: "#fff" }}><span className="dot" style={{ background: EVENT_HEX[atEvent.key] }} />{atEvent.label}</span>}
+        {!notDel && rel !== null && Math.round(rel * 1000) !== 0 && <span className="chip mono">{`${rel > 0 ? "+" : "−"}${Math.abs(Math.round(rel * 1000))} ms vs release`}</span>}
+        {atEvent && !notDel && <span className="chip" style={{ borderColor: EVENT_HEX[atEvent.key], color: "#fff" }}><span className="dot" style={{ background: EVENT_HEX[atEvent.key] }} />{atEvent.label}</span>}
         {contact && (
           <button className="btn sm" disabled={busy} onClick={() => onConfirm(contact.e.key, frame)}
             title="Use this frame if the foot lands exactly here, so the stride timings are measured">
@@ -43,17 +46,14 @@ export default function FrameCard({ result, frame, onOpen, onConfirm, busy }: {
         <button className="btn sm ghost" onClick={onOpen}>All values <IChevronRight size={13} /></button>
       </div>
       <div className="frame-mini">
-        {keys.filter((k) => result.series[k]).map((k) => {
-          const info = SERIES_INFO[k];
-          const ok = measuredForView(k, info.plane, result.view.view);
-          return (
-            <div key={k} className="fm" style={{ opacity: ok ? 1 : 0.6 }} title={info.help + (ok ? "" : " (3D estimate for this camera view)")}>
-              <div className="fm-v">{fmt(result.series[k][t], 0)}{info.unit === "deg" ? "°" : <small>{unitLabel(info.unit)}</small>}</div>
-              <div className="fm-l">{info.label.replace(" (on video)", "")}{!ok && " · est."}</div>
-            </div>
-          );
-        })}
+        {keys.map((k) => frameReading(result, k, frame)).map((r, i) => r && (
+          <div key={keys[i]} className="fm" style={{ opacity: r.est ? 0.6 : 1 }} title={r.help + (r.est ? " (3D estimate for this camera view)" : "")}>
+            <div className="fm-v">{r.approx && r.value !== null ? "≈" : ""}{fmt(r.value, 0)}{r.unit === "deg" ? "°" : <small>{unitLabel(r.unit)}</small>}</div>
+            <div className="fm-l">{r.label}{r.est && " · est."}</div>
+          </div>
+        ))}
       </div>
+      {notDel && <div className="faint" style={{ fontSize: 12.5, marginTop: 10 }}>This does not look like a bowling delivery: these are the angles of the person followed at this frame, not readings of a delivery.</div>}
     </div>
   );
 }

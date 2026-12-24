@@ -8,7 +8,7 @@ import type { AnalysisResult } from "../types";
 
 export interface Concern {
   level: "block" | "warn";   // block: the numbers can't be trusted at all; warn: check before relying on them
-  key: "too_short" | "hand_below_head" | "hand_low" | "release_height";
+  key: "too_short" | "not_delivery" | "hand_below_head" | "hand_low" | "release_height";
   text: string;
 }
 
@@ -21,6 +21,13 @@ export function concerns(result: AnalysisResult): Concern[] {
   const lead = br === null ? 0 : (br - (bfc ?? f0)) / fps;
   if (T < Math.max(6, 0.3 * fps) || br === null || lead < 0.1) {
     out.push({ level: "block", key: "too_short", text: `Only ${T} frame${T === 1 ? "" : "s"} of the delivery were found, with the key moments on top of each other, so these numbers can't be trusted. Use a clip that shows the bowler from the last strides of the run-up to the follow-through in one shot.` });
+    return out;
+  }
+  // 1b. the engine's own judgement (no hand lifted above the shoulder and no stride, or no clear arm swing): the
+  // person followed is not bowling. Nothing was measured on them, and the page must say so before anything else.
+  // (Absent on results saved before this was stored: those are judged by the checks below, as before.)
+  if (result.looks_like_delivery === false) {
+    out.push({ level: "block", key: "not_delivery", text: "This does not look like a bowling delivery: Seamly has probably followed someone else (a batter, a fielder, an umpire), or the clip does not contain the delivery, so nothing here is rated. Check the skeleton on the video, pick the bowler under Detection & settings, or trim the clip to one delivery." });
     return out;
   }
   // 2. an overarm release has the hand well above the shoulders (a torso length or more on every real delivery

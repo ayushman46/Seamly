@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { AnalysisMeta, AnalysisResult, EventKey, Insights } from "../types";
+import { closeShown, notDelivery, shownRating, shownTips } from "../lib/shown";
 import { COCO_EDGES, EVENTS, EVENT_HEX, RATING_LABEL, TECHNIQUE_HELP, VIEW_LABEL } from "../lib/constants";
 import { DATE_LOCALE, clamp, fmt, unitLabel } from "../lib/format";
 import { LogoMark } from "./Brand";
@@ -85,7 +86,7 @@ export default function ReportPage({ id, go }: { id: string; go: (to: string) =>
 
       <section>
         <h2>Top priorities</h2>
-        {c.priorities.length === 0 && <p>Nothing stands out beyond what one camera can measure.</p>}
+        {c.priorities.length === 0 && <p>{notDelivery(r) ? "This does not look like a bowling delivery, so nothing is rated." : "Nothing stands out beyond what one camera can measure."}</p>}
         <ol className="rp-prio">
           {c.priorities.map((p) => (
             <li key={p.key}>
@@ -97,8 +98,8 @@ export default function ReportPage({ id, go }: { id: string; go: (to: string) =>
           ))}
         </ol>
         {c.strengths.length > 0 && <p><b>Strengths:</b> {c.strengths.join(" · ")}</p>}
-        {c.close && c.close.length > 0 && (
-          <p><b>Too close to call from this clip:</b> {c.close.map((x) => `${x.label} ${Math.round(x.value)}${x.margin !== null ? ` ± ${x.margin}` : ""}`).join(" · ")}</p>
+        {closeShown(c).length > 0 && (
+          <p><b>Too close to call from this clip:</b> {closeShown(c).map((x) => `${x.label} ${Math.round(x.value)}${x.margin !== null ? ` ± ${x.margin}` : ""}`).join(" · ")}</p>
         )}
       </section>
 
@@ -124,7 +125,7 @@ export default function ReportPage({ id, go }: { id: string; go: (to: string) =>
               <tr key={m.key}>
                 <td>{m.label}{m.technique ? ` (${m.technique}${TECHNIQUE_HELP[m.technique] ? `: ${TECHNIQUE_HELP[m.technique]}` : ""})` : m.action_type ? ` (${m.action_type})` : ""}</td>
                 <td>{fmt(m.value, 0)}{unitLabel(m.unit)}{m.margin !== undefined ? ` ± ${m.margin}` : ""}</td>
-                <td className={`rp-${m.rating}`}>{RATING_LABEL[m.rating]}</td>
+                <td className={`rp-${shownRating(c, m.key, m.rating).cls}`}>{shownRating(c, m.key, m.rating).label}</td>
                 <td className="rp-ref">{m.norm}{m.ref ? ` — ${m.ref}` : ""}</td>
               </tr>
             ))}
@@ -176,7 +177,7 @@ export default function ReportPage({ id, go }: { id: string; go: (to: string) =>
 
       <section>
         <h2>Get a better reading next time</h2>
-        <ul>{c.capture_tips.map((t) => <li key={t}>{t}</li>)}</ul>
+        <ul>{shownTips(r).map((t) => <li key={t}>{t}</li>)}</ul>
       </section>
       <footer className="rp-foot">
         <span>{DISCLAIMER}</span>

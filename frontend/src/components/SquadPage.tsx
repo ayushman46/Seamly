@@ -48,7 +48,8 @@ function latest(p: PlayerProgress, key: string): { value: number; rating: string
   const ss = [...p.sessions].sort((a, b) => (b.created ?? 0) - (a.created ?? 0));
   for (const s of ss) {
     const m = s.metrics[key];
-    if (m && m.reliability === "measured" && Number.isFinite(m.value)) return { value: m.value, rating: m.rating };
+    // (a reading on that analysis's "too close to call" list carries no verdict here either: a neutral dot)
+    if (m && m.reliability === "measured" && Number.isFinite(m.value)) return { value: m.value, rating: s.close?.includes(key) ? "tooclose" : m.rating };
   }
   return null;
 }
@@ -166,7 +167,7 @@ export default function SquadPage({ go }: { go: (to: string) => void }) {
   };
 
   const cell = (m: { value: number; rating: string } | null, unit: string) =>
-    m ? <span className="sq-val"><i className={`dot ${DOT[m.rating] ?? ""}`} aria-hidden="true" />{Math.round(m.value)}{unit}</span> : <span className="faint">–</span>;
+    m ? <span className="sq-val" title={m.rating === "tooclose" ? "Too close to call from the latest clip" : undefined}><i className={`dot ${DOT[m.rating] ?? ""}`} aria-hidden="true" />{Math.round(m.value)}{unit}</span> : <span className="faint">–</span>;
 
   return (
     <>

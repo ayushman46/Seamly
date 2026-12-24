@@ -4,7 +4,8 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { api } from "../api";
 import type { AnalysisResult, EventKey } from "../types";
 import { loadMesh, skinFrame, type MeshData } from "../lib/mesh";
-import { EVENTS, EVENT_HEX, SERIES_INFO, measuredForView } from "../lib/constants";
+import { EVENTS, EVENT_HEX } from "../lib/constants";
+import { frameReading } from "../lib/shown";
 import { IPause, IPlay } from "./Icons";
 import { fmt, unitLabel } from "../lib/format";
 import { register3D } from "../lib/clip";
@@ -85,8 +86,9 @@ export default function Viewer3D({ id, result, frame, playing, onTogglePlay, onS
     return result.view.view === "side_on"
       ? [{ key: "front_knee_2d", joint: fKnee, cls: "front" }, ...(elbowOk ? [{ key: "elbow_flexion_2d", joint: bElbow, cls: "bowl" }] : []),
         { key: "trunk_angle_2d", joint: 8, cls: "" }, { key: "bowling_arm_elevation", joint: bShoulder, cls: "bowl" }]
+      // (no hips-shoulders tag: one camera reads that 10 to 35 degrees out, and "At this frame" leaves it out too)
       : [{ key: "trunk_angle_2d", joint: 8, cls: "" }, { key: "bowling_arm_elevation", joint: bShoulder, cls: "bowl" },
-        { key: "hip_shoulder_separation", joint: 0, cls: "" }, { key: "bowling_wrist_height_pct", joint: bWrist, cls: "bowl" }];
+        { key: "bowling_wrist_height_pct", joint: bWrist, cls: "bowl" }];
   }, [result.view.view, result.fps_real, result.quality.repeated_frames, right, bowlingIdx]);
 
   // ---------- init scene once ----------
@@ -336,12 +338,11 @@ export default function Viewer3D({ id, result, frame, playing, onTogglePlay, onS
     // where this camera view sees that angle, the 3D model's estimate otherwise, marked ≈)
     for (const tag of s.tags) {
       tag.at.set(J[tag.joint][0], J[tag.joint][1], J[tag.joint][2]);
-      const val = result.series[tag.key]?.[t];
-      const info = SERIES_INFO[tag.key];
-      const ok = measuredForView(tag.key, info.plane, result.view.view);
-      tag.el.textContent = val === null || val === undefined || !Number.isFinite(val) ? ""
-        : `${TAG_NAME[tag.key] ?? info.label} ${ok ? "" : "≈"}${fmt(val, 0)}${info.unit === "deg" ? "°" : unitLabel(info.unit)}`;
-      tag.el.title = `${info.label}${ok ? "" : " (3D estimate: this camera view doesn't see this angle)"}`;
+      // (lib/shown.ts: side-bend named and unsigned from behind, the rated release height at the release frame)
+      const r = frameReading(result, tag.key, f0 + t);
+      tag.el.textContent = !r || r.value === null ? ""
+        : `${r.tag ?? TAG_NAME[tag.key] ?? r.label} ${r.approx ? "≈" : ""}${fmt(r.value, 0)}${r.unit === "deg" ? "°" : unitLabel(r.unit)}`;
+      tag.el.title = r ? `${r.label}${r.est ? " (3D estimate: this camera view doesn't see this angle)" : ""}` : "";
       tag.el.style.visibility = showTags && tag.el.textContent ? "visible" : "hidden";
     }
     // follow the pelvis

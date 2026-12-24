@@ -44,6 +44,8 @@ export interface Summary {
   fps_real: number;
   top: Top | null;
   metrics: Record<string, SummaryMetric>;
+  /** keys of the readings on the analysis's "too close to call" list (absent when there are none) */
+  close?: string[];
 }
 
 type ResultLike = Pick<AnalysisResult, "coaching" | "view" | "bowling_arm" | "metrics"> & { fps_real?: number | null };
@@ -62,6 +64,7 @@ export function summarise(result: ResultLike): Summary {
     arm: result.bowling_arm.arm, fps_real: pyRound(result.fps_real || 0, 1),
     top: top ? { key: top.key, headline: top.headline, title: top.drill.title } : null,
     metrics,
+    ...(c.close && c.close.length ? { close: c.close.map((x) => x.key) } : {}),
   };
 }
 

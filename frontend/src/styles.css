@@ -262,6 +262,7 @@ button.chip:hover { border-color: var(--c-line-3); color: var(--c-text); }
 .chip.risk { color: #fecaca; border-color: rgba(248, 113, 113, 0.4); background: rgba(248, 113, 113, 0.12); }
 .chip.info { color: #d3dceb; }
 .chip.unrated { color: var(--c-text-3); border-style: dashed; }
+.chip.tooclose { color: var(--c-text-2); border-style: dashed; }
 .chip.accent { color: var(--c-accent-text); border-color: var(--c-accent-line); background: var(--c-accent-soft); }
 .chip.brand { color: #ffc2c5; border-color: rgba(224, 51, 63, 0.4); background: var(--c-brand-soft); }
 .chip.lg { height: 30px; padding: 0 12px; font-size: var(--fs-sm); }

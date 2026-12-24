@@ -1,4 +1,5 @@
 import type { AnalysisResult, EventKey, Metric } from "../types";
+import { shownRating } from "./shown";
 
 /**
  * Bio-mech replay: the delivery as a broadcast-style 3D sequence. The video dissolves into a bone skeleton on a pitch,
@@ -463,7 +464,8 @@ export function calloutsAt(result: AnalysisResult, event: "bfc" | "ffc" | "br"):
   const add = (key: string, detail: (v: number) => string, anchor: number[], graphic: Callout["graphic"], side: 1 | -1) => {
     const x = m(key), w = WORDS[key];
     if (!x || !w) return;
-    const title = x.rating === "good" ? w.good : x.rating === "watch" ? w.watch : x.rating === "risk" ? w.risk : w.info;
+    // (a reading on the page's "too close to call" list is named, not judged: the same verdict as every other tab)
+    const title = shownRating(result.coaching, key, x.rating).close ? w.info : x.rating === "good" ? w.good : x.rating === "watch" ? w.watch : x.rating === "risk" ? w.risk : w.info;
     const limbs: Callout["limbs"] = graphic === "knee_front" ? ["leg_front"] : graphic === "knee_back" ? ["leg_back"] : graphic === "stride" ? ["leg_front", "leg_back"] : [];
     out.push({ key, title, detail: `${w.name} ${detail(x.value!)}`, anchor, graphic, side, limbs, good: false });
   };

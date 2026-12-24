@@ -1,5 +1,8 @@
 import type { AnalysisResult, EventKey, Insights, PaceRecord } from "../types";
 import { fmt } from "../lib/format";
+import { backHealthLine, backShort, cameraLine, distinctFps, notDelivery, shownTips } from "../lib/shown";
+
+export { backHealthLine };
 import { IArrowRight, ICalendar, IEye } from "./Icons";
 
 export function ScoreRing({ score, grade }: { score: number | null | undefined; grade: string | null | undefined }) {
@@ -17,14 +20,6 @@ export function ScoreRing({ score, grade }: { score: number | null | undefined; 
       <div className="val" aria-hidden="true"><div><b>{score ?? "–"}</b><small>{grade ?? "No score"}</small></div></div>
     </div>
   );
-}
-
-const BACK_SHORT = { ok: "No red flags", watch: "Worth watching", flag: "Talk to a coach", unknown: "Not measurable from this view" } as const;
-
-/** The back-health line in a few words: a partial screen is never presented as an all-clear. */
-export function backHealthLine(b: NonNullable<Insights["back_health"]>): string {
-  if (b.overall === "ok" && b.measured < b.total) return `${b.measured} of ${b.total} checks possible from this view: no red flags`;
-  return BACK_SHORT[b.overall];
 }
 
 /**
@@ -46,15 +41,17 @@ export function Verdict({ result, ins, pace, armPending = false, onJump, onPlan,
   const b = ins?.back_health ?? null;
   const working = s?.working ?? c.strengths;
   // repeated frames add nothing: with many of them the clip's precision is its distinct frame rate (as in Coaching)
-  const rep = result.quality.repeated_frames ?? 0;
-  const fps = rep >= 0.4 ? result.fps_real * (1 - rep) : result.fps_real;
-  const slow = fps < 90;
+  const slow = distinctFps(result) < 90;
+  // a clip the engine judged not to be a delivery: no next step, no plan, no strengths, no back-health line
+  const notDel = notDelivery(result);
   return (
     <section className="card verdict" aria-labelledby="verdict-title">
       <ScoreRing score={c.score} grade={c.grade} />
       <div className="verdict-main">
-        <h2 id="verdict-title" className="verdict-headline">{armPending ? "First, confirm the bowling arm." : headline}</h2>
-        {armPending ? (
+        <h2 id="verdict-title" className="verdict-headline">{notDel ? "This does not look like a bowling delivery." : armPending ? "First, confirm the bowling arm." : headline}</h2>
+        {notDel ? (
+          <div className="verdict-fix"><div className="muted">Nothing is rated on this clip. Check the skeleton on the video is on the bowler: if it is on someone else, pick the bowler under Detection & settings, or trim the clip to one delivery.</div></div>
+        ) : armPending ? (
           <div className="verdict-fix"><div className="muted">The fix depends on which arm bowls. Answer the question above and Seamly re-measures in about a second.</div></div>
         ) : fix ? (
           <div className="verdict-fix">
@@ -65,7 +62,7 @@ export function Verdict({ result, ins, pace, armPending = false, onJump, onPlan,
           <div className="verdict-fix"><div className="cue">“{p0.drill.cue}”</div></div>
         ) : null}
         <div className="verdict-actions">
-          <button type="button" className="btn primary sm" onClick={onPlan}><ICalendar size={14} /> 2-week practice plan</button>
+          {!notDel && <button type="button" className="btn primary sm" onClick={onPlan}><ICalendar size={14} /> 2-week practice plan</button>}
           {ev && result.events[ev] && (
             <button type="button" className="btn sm" onClick={() => onJump(ev)} aria-label={`Show me in the video${fix ? `: ${fix.title}` : ""}`}><IEye size={12} /> Show me</button>
           )}
@@ -76,15 +73,15 @@ export function Verdict({ result, ins, pace, armPending = false, onJump, onPlan,
       </div>
       <dl className="verdict-facts">
         {pace && <div><dt>Pace</dt><dd><b>{Math.round(pace.kmh)} km/h</b> <span className="faint">({Math.round(pace.lo)}–{Math.round(pace.hi)})</span></dd></div>}
-        {working.length > 0 && <div><dt>{working.length > 1 ? "Strengths" : "Strength"}</dt><dd>{working.slice(0, 2).join(" · ")}</dd></div>}
-        {b && (
+        {working.length > 0 && !notDel && <div><dt>{working.length > 1 ? "Strengths" : "Strength"}</dt><dd>{working.slice(0, 2).join(" · ")}</dd></div>}
+        {b && !notDel && (
           <div><dt>Back health</dt><dd><span className={`dot ${b.overall}`} aria-hidden="true" /> {backHealthLine(b)}</dd></div>
         )}
         <div>
           <dt>Camera</dt>
-          <dd title={slow ? c.capture_tips[0] : undefined}>
+          <dd title={slow ? shownTips(result)[0] : undefined}>
             {result.view.oblique && <>At an angle to the pitch, so most angles aren't rated: film side-on or from behind the stumps. </>}
-            {fmt(fps, 0)} fps: timings ±{Math.round(1000 / fps)} ms.{slow ? " Slow motion (120–240 fps) is far more precise." : ""}
+            {cameraLine(result)}
           </dd>
         </div>
         {s?.notes.map((n) => <div key={n}><dt>Note</dt><dd>{n}</dd></div>)}
@@ -121,7 +118,7 @@ export function BackHealth({ ins }: { ins: Insights }) {
         {b.checks.filter((c) => c.status !== "unknown").map((c) => (
           <div key={c.key} className="row" style={{ gap: 8, alignItems: "flex-start" }}>
             <span className={`dot ${c.status}`} style={{ marginTop: 6 }} aria-hidden="true" />
-            <span className="sr-only">{BACK_SHORT[c.status as keyof typeof BACK_SHORT]}: </span>
+            <span className="sr-only">{backShort(c.status)}: </span>
             <div className="grow">
               <span style={{ fontSize: 13, fontWeight: 600 }}>{c.label}</span>{c.value !== null && <span className="faint"> · {fmt(c.value)}°</span>}
               <div className="faint" style={{ fontSize: 12.5 }}>{c.text}</div>

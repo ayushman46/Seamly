@@ -117,6 +117,8 @@ export interface AnalysisResult {
   arm_tracer?: boolean;
   /** false when the clip shows no hand above the shoulder and no stride: probably not a delivery */
   looks_like_delivery?: boolean;
+  /** only where the video skipped frames: how many were put back to time the key moments */
+  gap_fill?: { put_back: number; step: number };
   feet?: (number[][] | null)[];
   /** Per frame: the 2x3 map from the frame before to this one (video px) that follows the background: the camera's pan and zoom. */
   camera_motion?: number[][][];
@@ -205,6 +207,7 @@ export interface SessionSummary {
   fps_real?: number | null;
   top: { key: string; headline: string; title: string } | null;
   metrics: Record<string, { label: string; unit: string; value: number; rating: string; reliability: string }>;
+  close?: string[];   // readings on that analysis's "too close to call" list
   pair?: string | null;   // the same ball from a second camera
 }
 

@@ -1522,6 +1522,24 @@ clips now show the warning with every reading withheld. Each new rule rests on o
 clips have an unsure release to test the bars against, so a real bowler with an unsure release and a very low arm
 could be warned wrongly; that was not seen.
 
+## 9za. What the page says now agrees with itself (2026-12-24)
+
+A critic who had not seen the day's work read 17 result pages and 40 exported results and found the screens
+contradicting the rules behind them. Fixed (display only; no measurement, rating or score changed, and the exported
+results of eight re-run clips are identical): a clip that does not look like a delivery now says so in a banner at
+the top, rates nothing, offers no practice plan or all-clear and switches off the replay, Face it and ball tracking
+(before, the only mention was a bullet at the bottom under a green "nothing stands out"); a reading on the "Too
+close to call" list carries that verdict in every panel, the report and the replay (it read "Watch" in one place and
+"Risk" or "Good" in another); back health says "too close to call", not "not measurable from this view", when the
+view is right; the "timings ±N ms" line is not claimed on a video that skipped frames or when a landing was placed
+from typical timing; from behind, side-bend is called side-bend and unsigned (it read "Trunk lean -32°"); the
+hip-shoulder tag is gone from the 3D pane from behind; at the release frame the card shows the rated release height,
+not the 3D figure's (they differed by up to 33 points); one fault is not listed as both a priority and too close.
+
+Left open from the same read: a score and strengths are still shown while the bowling arm is in doubt; a clip can be
+"Excellent" with nothing praised; and one delivery uploaded at full and at WhatsApp quality got opposite advice on
+release height (112.7% "high" and 101% "low", each stated ± 3), which says the ± 3 does not hold at low quality.
+
 ## 10. Still to do
 
 - Telling an umpire's signal or a fielder from a bowler when the clip has no clear delivery near the camera (§9j), and the

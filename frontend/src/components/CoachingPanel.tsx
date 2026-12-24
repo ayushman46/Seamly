@@ -1,6 +1,7 @@
 import { drillsForAge } from "../lib/player";
 import type { AnalysisResult, Insights } from "../types";
 import { RATING_LABEL } from "../lib/constants";
+import { closeShown, notDelivery, refilmAdvice, shownRating, shownTips } from "../lib/shown";
 import { IAlert, IBolt, ICheck, IEye, IShield, ITarget } from "./Icons";
 import { BackHealth } from "./InsightsCard";
 
@@ -17,11 +18,17 @@ export default function CoachingPanel({ result, ins, onJump, age, style }: {
   result: AnalysisResult; ins?: Insights | null; onJump: (eventKey: string) => void; age?: string | null; style?: string | null;
 }) {
   const c = result.coaching;
+  const close = closeShown(c);
+  // a clip the engine judged not to be a delivery: no all-clear, no back-health screen (the banner at the top says why)
+  const notDel = notDelivery(result);
   return (
     <div className="coach-grid">
       <div className="stack">
         <div role="heading" aria-level={3} className="card-title">Top priorities</div>
-        {c.priorities.length === 0 && (
+        {c.priorities.length === 0 && notDel && (
+          <div className="notice warn"><IAlert size={16} /> <div>Nothing is rated on this clip: it does not look like a bowling delivery. Check the skeleton on the video and pick the bowler under Detection & settings.</div></div>
+        )}
+        {c.priorities.length === 0 && !notDel && (
           <div className="notice ok"><ICheck size={16} /> <div>Nothing stands out beyond what one camera can measure. Add a clip from another angle for a fuller picture.</div></div>
         )}
         {c.priorities.map((p, i) => {
@@ -55,14 +62,14 @@ export default function CoachingPanel({ result, ins, onJump, age, style }: {
             </div>
           );
         })}
-        {c.close && c.close.length > 0 && (
+        {close.length > 0 && (
           <div className="close-calls">
             <div role="heading" aria-level={4} className="card-title" style={{ fontSize: 13 }}>Too close to call</div>
             <p className="faint" style={{ fontSize: 12.5, margin: "0 0 8px" }}>
-              These readings are just outside their target, but by less than their own typical error, so this clip can't say whether they need work. Film again, in slow motion if you can, to settle them.
+              These readings are just outside their target, but by less than their own typical error, so this clip can't say whether they need work. {refilmAdvice(result)}
             </p>
             <ul className="plain" style={{ margin: 0 }}>
-              {c.close.map((x) => (
+              {close.map((x) => (
                 <li key={x.key} className="muted" style={{ fontSize: 13 }}>
                   {x.label}: <b>{Math.round(x.value)}{UNIT_SHORT[x.unit] ?? ` ${x.unit}`}</b>{x.margin !== null ? ` ± ${x.margin}` : ""}
                 </li>
@@ -72,15 +79,16 @@ export default function CoachingPanel({ result, ins, onJump, age, style }: {
         )}
       </div>
       <div className="stack">
-        {ins?.back_health && <><BackHealth ins={ins} /><div className="divider" /></>}
+        {ins?.back_health && !notDel && <><BackHealth ins={ins} /><div className="divider" /></>}
         <div role="heading" aria-level={3} className="card-title">Get a better reading</div>
         <div className="stack" style={{ gap: 8 }}>
-          <ul className="plain" style={{ margin: 0 }}>{c.capture_tips.map((t) => <li key={t} className="muted">{t}</li>)}</ul>
+          <ul className="plain" style={{ margin: 0 }}>{shownTips(result).map((t) => <li key={t} className="muted">{t}</li>)}</ul>
         </div>
         <div className="divider" />
         <div role="heading" aria-level={3} className="card-title">Score breakdown</div>
         <p className="faint" style={{ fontSize: 12.5, margin: "0 0 10px" }}>
-          {c.score === null || c.score === undefined
+          {notDel ? "Nothing is scored on a clip that does not look like a bowling delivery."
+            : c.score === null || c.score === undefined
             ? "A score needs at least three readings this camera angle measures well. Side-on gives the most; from behind or in front only side-bend is rated. Check the event markers on the timeline, or add a side-on clip."
             : `From the ${c.score_breakdown.length} checkpoints this view measures reliably. It rates the action, not playing level.`}
         </p>
@@ -88,7 +96,7 @@ export default function CoachingPanel({ result, ins, onJump, age, style }: {
           {c.score_breakdown.map((b) => (
             <div key={b.key} className="row" style={{ fontSize: 13 }}>
               <span className="grow muted">{b.label}</span>
-              <span className={`chip ${b.rating}`}>{RATING_LABEL[b.rating]}</span>
+              <span className={`chip ${shownRating(c, b.key, b.rating).cls}`}>{shownRating(c, b.key, b.rating).label}</span>
             </div>
           ))}
         </div>
