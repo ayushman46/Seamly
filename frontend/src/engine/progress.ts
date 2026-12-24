@@ -6,6 +6,7 @@
  * analysis metas.
  */
 import type { AnalysisResult, Player, PlayerProgress, View } from "../types";
+import { closeShown } from "../lib/shown";
 import { NORMS, pyFormat, pyMax, pyMin, pyRound } from "./metrics";
 
 type BetterRule = "higher" | "lower" | ["band", number, number];
@@ -64,7 +65,8 @@ export function summarise(result: ResultLike): Summary {
     arm: result.bowling_arm.arm, fps_real: pyRound(result.fps_real || 0, 1),
     top: top ? { key: top.key, headline: top.headline, title: top.drill.title } : null,
     metrics,
-    ...(c.close && c.close.length ? { close: c.close.map((x) => x.key) } : {}),
+    // (as the result page shows it: an item in the same body area as a listed priority is left to the priority)
+    ...(closeShown(c).length ? { close: closeShown(c).map((x) => x.key) } : {}),
   };
 }
 

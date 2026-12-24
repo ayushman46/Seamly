@@ -1,3 +1,4 @@
+import { notDelivery } from "./shown";
 import type { AnalysisResult } from "../types";
 
 /**
@@ -26,7 +27,7 @@ export function concerns(result: AnalysisResult): Concern[] {
   // 1b. the engine's own judgement (no hand lifted above the shoulder and no stride, or no clear arm swing): the
   // person followed is not bowling. Nothing was measured on them, and the page must say so before anything else.
   // (Absent on results saved before this was stored: those are judged by the checks below, as before.)
-  if (result.looks_like_delivery === false) {
+  if (notDelivery(result)) {
     out.push({ level: "block", key: "not_delivery", text: "This does not look like a bowling delivery: Seamly has probably followed someone else (a batter, a fielder, an umpire), or the clip does not contain the delivery, so nothing here is rated. Check the skeleton on the video, pick the bowler under Detection & settings, or trim the clip to one delivery." });
     return out;
   }

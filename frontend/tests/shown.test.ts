@@ -7,7 +7,9 @@ import { summarise } from "../src/engine/progress";
 import type { AnalysisResult, Coaching, Insights } from "../src/types";
 
 const closeItem = (key: string, value = 50) => ({ key, label: key, value, unit: "deg", margin: 6, side: "watch" as const });
-const prio = (key: string) => ({ key }) as Coaching["priorities"][number];
+const prio = (key: string) => ({ key, headline: key, drill: { title: key } }) as unknown as Coaching["priorities"][number];
+/** As the engine leaves a clip that is not a delivery: flagged, and no reading has a value. */
+const bare = <T extends { metrics: { value: number | null }[] }>(r: T): T => ({ ...r, looks_like_delivery: false, metrics: r.metrics.map((m) => ({ ...m, value: null })) });
 const ev = (frame: number, method = "detected") => ({ frame, time: frame / 50, confidence: 0.9, method });
 
 /** A made-up result: 40 frames from frame 100, release at 120. */
@@ -48,6 +50,18 @@ describe("one verdict per reading", () => {
     const r = synth();
     expect("close" in summarise(r)).toBe(false);
     expect(summarise({ ...r, coaching: { ...r.coaching, close: [closeItem("release_height_pct", 107)] } }).close).toEqual(["release_height_pct"]);
+  });
+  it("the summary leaves out a too-close item the page gives to a priority in the same area", () => {
+    const r = synth();
+    const s = summarise({ ...r, coaching: { ...r.coaching, priorities: [prio("front_knee_br")], close: [closeItem("front_knee_flexion", 29), closeItem("release_height_pct", 106)] } });
+    expect(s.close).toEqual(["release_height_pct"]);
+  });
+  it("a result saved before nothing was measured on a non-delivery keeps its readings and is not blocked", () => {
+    const r = synth();
+    expect(r.metrics.some((m) => m.value !== null)).toBe(true);
+    expect(notDelivery({ ...r, looks_like_delivery: false })).toBe(false);
+    expect(notDelivery({ looks_like_delivery: false, metrics: r.metrics.map((m) => ({ ...m, value: null })) })).toBe(true);
+    expect(notDelivery({ looks_like_delivery: false })).toBe(true);
   });
 });
 
@@ -97,7 +111,7 @@ describe("camera line and capture tips", () => {
     expect(line).not.toMatch(/±|Slow motion/);
   });
   it("on a clip that is not a delivery gives the frame rate only, and drops the tip that says what is measured well", () => {
-    const r = synth({ looks_like_delivery: false });
+    const r = bare(synth());
     expect(cameraLine(r)).toBe("50 fps.");
     expect(shownTips(r)).toHaveLength(1);
     expect(shownTips(r).join(" ")).not.toMatch(/measured well/);
@@ -129,7 +143,7 @@ describe("readings at a frame", () => {
   it("elsewhere, or with no rated release height, keeps the 3D wrist height marked ≈", () => {
     expect(frameReading(synth(), "bowling_wrist_height_pct", 119)).toMatchObject({ label: "Bowling wrist height (3D model)", value: 96, approx: true });
     expect(frameReading(synth({ metrics: [{ key: "release_height_pct", value: null }] }), "bowling_wrist_height_pct", 120)).toMatchObject({ value: 96, approx: true });
-    expect(frameReading(synth({ looks_like_delivery: false }), "bowling_wrist_height_pct", 120)).toMatchObject({ value: 96, approx: true });
+    expect(frameReading(bare(synth()), "bowling_wrist_height_pct", 120)).toMatchObject({ value: 96, approx: true });
   });
   it("marks a release height that is only an estimate from this view", () => {
     const r = synth({ view: { view: "behind" }, metrics: [{ key: "release_height_pct", value: 112.3, reliability: "estimate" }] });
@@ -147,7 +161,7 @@ describe("a clip that is not a delivery", () => {
     expect(notDelivery(synth())).toBe(false);
     expect(concerns(synth())).toEqual([]);
     expect(concerns(synth({ looks_like_delivery: true }))).toEqual([]);
-    const cs = concerns(synth({ looks_like_delivery: false }));
+    const cs = concerns(bare(synth()));
     expect(cs.map((x) => [x.level, x.key])).toEqual([["block", "not_delivery"]]);
     expect(cs[0].text).toMatch(/^This does not look like a bowling delivery/);
   });

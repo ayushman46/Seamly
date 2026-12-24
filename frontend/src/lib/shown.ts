@@ -9,7 +9,10 @@ import { RATING_LABEL, SERIES_INFO, measuredForView } from "./constants";
 import { fmt } from "./format";
 
 /** The engine judged that the person followed is not bowling (absent on results saved before it was stored). */
-export const notDelivery = (result: Pick<AnalysisResult, "looks_like_delivery">): boolean => result.looks_like_delivery === false;
+// (Results saved before 24 Dec 2026 carry the flag with their readings, score and advice still in them: those are
+// shown as they were. From then on nothing is measured on such a clip, which is what the page then says.)
+export const notDelivery = (result: Pick<AnalysisResult, "looks_like_delivery"> & { metrics?: { value: number | null }[] }): boolean =>
+  result.looks_like_delivery === false && !(result.metrics ?? []).some((m) => m.value !== null);
 
 type CloseItem = NonNullable<Coaching["close"]>[number];
 

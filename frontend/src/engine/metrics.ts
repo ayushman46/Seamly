@@ -277,10 +277,11 @@ export function handOutOfFrame(kp: Arr3, wr: number, br: number, frameH: number 
   // under the edge. The hand and ball reach about a quarter of a forearm past the wrist, so a wrist nearer the top
   // than `HAND_OUT.fore` forearms has its hand out of the picture. (On a club clip the wrist sat 1 to 2% of the
   // height under the top with the hand cut off, and the release read 112.7% at full quality and 101.2% from the same
-  // delivery sent through a messaging app, each shown as measured to 3.) The forearm is the middle one of the clip
+  // delivery sent through a messaging app, each shown as measured to 3.) The forearm is the middle one of the frames round the release
   // (the elbow is the joint before the wrist on the same arm).
+  // (the forearm as it is around the release: from behind the bowler shrinks as he runs away from the camera)
   const fores: number[] = [];
-  for (let t = 0; t < kp.length; t++) { const d = Math.hypot(kp[t][wr][0] - kp[t][wr - 2][0], kp[t][wr][1] - kp[t][wr - 2][1]); if (Number.isFinite(d)) fores.push(d); }
+  for (let t = Math.max(0, br - 5); t < Math.min(kp.length, br + 6); t++) { const d = Math.hypot(kp[t][wr][0] - kp[t][wr - 2][0], kp[t][wr][1] - kp[t][wr - 2][1]); if (Number.isFinite(d)) fores.push(d); }
   fores.sort((p, q) => p - q);
   const fore = fores.length ? fores[fores.length >> 1] : 0;
   return m < Math.max(0.01 * frameH, HAND_OUT.fore * fore);
@@ -544,7 +545,12 @@ export function legStaturePx(c: Ctx, t: number): number | null {
 }
 
 /** Switches of releaseHeight2d, so the accuracy loop can measure each alone. */
-export const REL_H = { stride: true, lostWrist: true, foreMedian: false, cap: 1.15 };
+// (`cap`: a bone near the release held to that many times its longest elsewhere in the stride. Built 24 Dec for a clip
+// whose elbow was misread on the release frame, and left OFF (0): it moved that clip 2 points, the median of the three
+// body scales already sets a single misread aside, and an independent review showed it can shorten a bone that is
+// honestly longest at the release (145 px against 117 on a 25 fps clip) and, as first written, lost the leg scale
+// when the back leg was hidden.)
+export const REL_H = { stride: true, lostWrist: true, foreMedian: false, cap: 0 };
 
 export function releaseHeight2d(c: Ctx): [number, string, number] | [null, null, null] {
   const s = c.side, br = c.ev.br, { kp, kc } = c;
@@ -583,11 +589,15 @@ export function releaseHeight2d(c: Ctx): [number, string, number] | [null, null,
     // read at full quality, against a stated 3.)
     const bone = (a: number, b: number): number => {
       const f = far(a, b), near = seg(a, b);
-      return REL_H.cap > 0 && Number.isFinite(f) && Number.isFinite(near) ? Math.max(f, Math.min(near, REL_H.cap * f)) : orKeep(f, near);
+      if (Number.isFinite(f) && Number.isFinite(near)) return Math.max(f, Math.min(near, REL_H.cap * f));
+      return Number.isFinite(near) ? near : f;
     };
     if (REL_H.cap > 0) {
-      armPx = bone(s.c_sh, s.c_el) + bone(s.c_el, s.c_wr);
-      legPx = Math.max(bone(11, 13) + bone(13, 15), bone(12, 14) + bone(14, 16), bone(s.c_fhip, s.c_fkn) + bone(s.c_fkn, s.c_fan));
+      const arm = bone(s.c_sh, s.c_el) + bone(s.c_el, s.c_wr);
+      if (Number.isFinite(arm)) armPx = arm;
+      // (a leg that is not seen is left out; with neither seen the five frames' own figure stands)
+      const legs = [bone(11, 13) + bone(13, 15), bone(12, 14) + bone(14, 16)].filter((v) => Number.isFinite(v));
+      if (legs.length) legPx = Math.max(...legs);
     } else {
       armPx = orKeep(far(s.c_sh, s.c_el) + far(s.c_el, s.c_wr), armPx);
       legPx = orKeep(Math.max(far(11, 13) + far(13, 15), far(12, 14) + far(14, 16)), legPx);

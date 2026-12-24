@@ -1551,6 +1551,17 @@ forearm three times its length and a bowler sized 5% too tall. That moves two st
 other seven WhatsApp-quality clips release height stayed inside its stated error (2 side-on within 3, 5 from behind
 or in front within 9), except hatfield from in front (109 -> 88, already shown as an estimate).
 
+**After an independent review of both changes (same day).** The bone cap is switched OFF (`REL_H.cap = 0`): as first
+written it lost the leg scale when the back leg was hidden near release (110.4 -> 104.6 on one fixture), it can shorten
+a bone that is honestly longest at the release, and it bought 2 points on one clip. The hand-out rule now takes the
+forearm from the frames round the release, not the whole clip (from behind the bowler shrinks as he runs away). With
+that it marks four of 98 stored runs, all the same club delivery in three framings; on each the frame shows the hand
+cut off at the top (two of them had read 126% and 130% as "measured"). Their scores go 83 -> 80, and to no score
+where too few rated readings remain. Results saved before 24 Dec that carry the not-a-delivery flag with readings
+still in them are shown as they were. The squad summary's too-close list now matches the result page's.
+Not fixed: the compare page, the player page's trend chip and the two-camera table still show a reading's stored
+rating where the result page says "too close to call".
+
 ## 10. Still to do
 
 - Telling an umpire's signal or a fielder from a bowler when the clip has no clear delivery near the camera (§9j), and the
