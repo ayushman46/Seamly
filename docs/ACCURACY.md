@@ -1563,6 +1563,18 @@ The compare page, the player page's trend chip and the two-camera table now carr
 too, and the compare page does not call such a reading better or worse (seen in a browser on the compare page only;
 the other two by type-check and reading).
 
+## 9zb. A saved analysis is worked out again when the rules change (2026-12-24)
+
+A user reported the 3D replay still putting the ball in the wrong hand after the wrong-arm fix was live. The live
+build read his clip correctly (right arm, release at frame 60); what he had open was the analysis saved in his browser
+before the fix, and a saved result was never worked out again. Now each analysis is stamped with the revision of the
+measuring rules (`ENGINE_REV` in `api.local.ts`), and one saved under an older revision is re-measured from its stored
+joints the next time it is opened (about a second, no models run), keeping the user's own edits to the key moments,
+arm and height. Checked in a browser: a saved result altered to left arm with the release ten frames late, and its
+stamp removed, came back as right arm with the release at frame 60 on reopening. Not covered: fixes to the joints
+themselves (the first stage) still need the clip analysed again, and an analysis whose stored joints are gone keeps
+its old result. `ENGINE_REV` must be raised with every change to what the second stage reports.
+
 ## 10. Still to do
 
 - Telling an umpire's signal or a fielder from a bowler when the clip has no clear delivery near the camera (§9j), and the

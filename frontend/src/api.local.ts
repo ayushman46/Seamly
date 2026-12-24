@@ -32,6 +32,7 @@ import { isoDate, parseOvers } from "./lib/bowlingLog";
 import { runupSpeed, type Runup } from "./lib/runup";
 
 type Meta = AnalysisMeta & {
+  engine_rev?: string;
   overrides?: Overrides;
   summary?: ReturnType<typeof summarise>;
   previous?: { options: Options; overrides: Overrides } | null;
@@ -222,7 +223,37 @@ function objFor(id: string, frame: number): string {
 const results = new Map<string, AnalysisResult>();
 const meshBufs = new Map<string, { rest: ArrayBuffer; pose: ArrayBuffer }>();
 
+/** The revision of the measuring rules (stage B). A saved analysis worked out under an older one is worked out again
+ * from its stored joints the next time it is opened (about a second, no models run), keeping the user's own edits:
+ * without this a clip analysed before a fix kept showing the old answer for ever (a right-arm bowler saved as
+ * left-arm went on being replayed with the ball in the wrong hand after the rule was fixed). Raise it with any change
+ * to what stage B reports. */
+export const ENGINE_REV = "2026-12-24b";
+const refreshing = new Map<string, Promise<void>>(), stale = new Set<string>();
+async function refreshStale(id: string): Promise<void> {
+  const m = metas.get(id);
+  if (!m || m.status !== "done" || m.engine_rev === ENGINE_REV || stale.has(id)) return;
+  let p = refreshing.get(id);
+  if (!p) {
+    p = serial(id, async () => {
+      const cur = metas.get(id);
+      if (!cur || cur.status !== "done" || cur.engine_rev === ENGINE_REV) return;
+      try { await applyEdit(id, (cur.overrides ?? {}) as Overrides); }
+      catch { stale.add(id); /* its working data is gone or unreadable: the saved result stands as it is */ }
+    }).finally(() => refreshing.delete(id));
+    refreshing.set(id, p);
+  }
+  await p;
+}
+
 async function loadResult(id: string): Promise<AnalysisResult | undefined> {
+  if (results.has(id) && (metas.get(id)?.engine_rev === ENGINE_REV || stale.has(id))) return results.get(id);
+  if (!results.has(id)) await loadStored(id);
+  await refreshStale(id);
+  return results.get(id);
+}
+
+async function loadStored(id: string): Promise<AnalysisResult | undefined> {
   if (results.has(id)) return results.get(id);
   const r = await db.get<AnalysisResult>("result", id);
   if (r) {
@@ -314,7 +345,7 @@ async function runJob(id: string) {
     const done = { ...cur, status: "done", progress: 1, stage: "done", stage_label: "Complete", finished: now(), score: c.score, grade: c.grade,
       view: result.view.view, angled: !!result.view.oblique, arm: result.bowling_arm.arm, arm_conf: armConf(result), auto_events: overrides.events ? undefined : autoEvents(result),
       thumb_frame: result.events.br.frame, timing_s: result.timing_s,
-      summary: summarise(result), error: null, previous: null, suggest: null, elapsed: result.timing_s, gen, overrides, updated: now() } as Meta;
+      summary: summarise(result), error: null, previous: null, suggest: null, elapsed: result.timing_s, gen, overrides, engine_rev: ENGINE_REV, updated: now() } as Meta;
     // one transaction: stage A, result and the metadata pointing at the new generation commit together
     await db.write(["stagea", "result", "meta"], (st) => { st.stagea.put(A.stageA, id); st.result.put(result, id); st.meta.put(done, id); });
     metas.set(id, done);
@@ -368,7 +399,7 @@ async function applyEdit(id: string, overrides: Overrides, latest?: EventKey[]) 
   const c = result.coaching;
   const cur = metas.get(id);
   if (!cur) throw new Error("This analysis was deleted.");
-  const m = { ...cur, overrides, score: c.score, grade: c.grade, notice: null, summary: summarise(result), arm: result.bowling_arm.arm, arm_conf: armConf(result),
+  const m = { ...cur, overrides, engine_rev: ENGINE_REV, score: c.score, grade: c.grade, notice: null, summary: summarise(result), arm: result.bowling_arm.arm, arm_conf: armConf(result),
     view: result.view.view, angled: !!result.view.oblique, thumb_frame: result.events.br.frame, updated: now(), crease: recheckCrease(cur.crease, result) } as Meta;
   // result, mesh and metadata commit together, so they can never disagree
   await db.write(["result", "blob", "meta"], (st) => {
