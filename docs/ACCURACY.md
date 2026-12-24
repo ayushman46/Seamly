@@ -1540,6 +1540,17 @@ Left open from the same read: a score and strengths are still shown while the bo
 "Excellent" with nothing praised; and one delivery uploaded at full and at WhatsApp quality got opposite advice on
 release height (112.7% "high" and 101% "low", each stated ± 3), which says the ± 3 does not hold at low quality.
 
+**Followed up the same day.** That delivery's hand leaves the top of the picture at release (seen on the frame), so
+neither figure was a measurement. The pose model cannot place a joint outside the picture, and the wrist sat 1 to 2%
+of the height under the top edge, just inside the old rule's 1%. A wrist within 0.3 of a forearm of the top around
+release now counts as a hand out of the picture (`HAND_OUT`): release height is shown as an estimate and not rated,
+with the tip to leave room above the bowler. Of 98 stored runs this marks that one clip (both copies); the rendered
+truth clips are unchanged. Separately, a bone near the release is capped at 1.15 times its longest elsewhere in the
+stride when sizing the bowler (`REL_H.cap`): the low-quality copy had its elbow misread on the release frame, a
+forearm three times its length and a bowler sized 5% too tall. That moves two stored clips by under a point. On the
+other seven WhatsApp-quality clips release height stayed inside its stated error (2 side-on within 3, 5 from behind
+or in front within 9), except hatfield from in front (109 -> 88, already shown as an estimate).
+
 ## 10. Still to do
 
 - Telling an umpire's signal or a fielder from a bowler when the clip has no clear delivery near the camera (§9j), and the

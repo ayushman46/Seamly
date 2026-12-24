@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GATES, MARGIN, REL_H, compute, metric, pyFormat, pyRound, releaseHeight2d, type Ctx } from "../src/engine/metrics";
+import { GATES, HAND_OUT, MARGIN, REL_H, compute, metric, pyFormat, pyRound, releaseHeight2d, type Ctx } from "../src/engine/metrics";
 import { FIXTURES, loadFixture } from "./fixtures";
 import { deepDiff } from "./pyparity";
 
@@ -22,11 +22,12 @@ describe("metrics.compute parity with the Python pipeline", () => {
       // for the release height taken over the whole stride, the typical error carried by each reading, and the
       // release height's note no longer quoting one precision for every camera side.
       REL_H.stride = false; REL_H.lostWrist = false;
+      const cap0 = REL_H.cap, fore0 = HAND_OUT.fore; HAND_OUT.fore = 0;
       // (the rules that mark a reading down are the app's own too: off here, tested on their own below)
       const gates = { ...GATES };
       Object.assign(GATES, { expected: false, plausible: false, brSure: -1, align: false, relSideOnly: false, headInfo: false, strideInfo: false, notDelivery: false, spread: false, timingMargin: false, elbow: false });
       let out: ReturnType<typeof compute>;
-      try { out = compute(call.args.ctx as Ctx); } finally { REL_H.stride = true; REL_H.lostWrist = true; Object.assign(GATES, gates); }
+      try { out = compute(call.args.ctx as Ctx); } finally { REL_H.stride = true; REL_H.lostWrist = true; REL_H.cap = cap0; HAND_OUT.fore = fore0; Object.assign(GATES, gates); }
       const asPython = out.metrics.map((m) => {
         const { margin: _margin, ...rest } = m as Record<string, unknown>;
         if (rest.key === "release_height_pct" && typeof rest.explain === "string") rest.explain = rest.explain.replace(/\.$/, ". Single-camera precision is about ± 8 points.");
@@ -166,10 +167,21 @@ describe("the body leaving the picture", () => {
     return { kp, kc };
   };
   it("tells a bowling hand above the top edge at release", async () => {
-    const { handOutOfFrame } = await import("../src/engine/metrics");
-    expect(handOutOfFrame(frames(20, -6, 600).kp, 10, 10, 720)).toBe(true);
-    expect(handOutOfFrame(frames(20, 57, 600).kp, 10, 10, 720)).toBe(false);
-    expect(handOutOfFrame(frames(20, -6, 600).kp, 10, 10, null)).toBe(false);
+    const { handOutOfFrame, HAND_OUT } = await import("../src/engine/metrics");
+    const was = HAND_OUT.fore; HAND_OUT.fore = 0;   // the edge alone
+    try {
+      expect(handOutOfFrame(frames(20, -6, 600).kp, 10, 10, 720)).toBe(true);
+      expect(handOutOfFrame(frames(20, 57, 600).kp, 10, 10, 720)).toBe(false);
+      expect(handOutOfFrame(frames(20, -6, 600).kp, 10, 10, null)).toBe(false);
+    } finally { HAND_OUT.fore = was; }
+  });
+  it("tells a wrist pinned just under the top edge, where the hand has left the picture", async () => {
+    const { handOutOfFrame, HAND_OUT } = await import("../src/engine/metrics");
+    expect(HAND_OUT.fore).toBeGreaterThan(0);
+    // a forearm of 80 px (elbow 80 px below the wrist) on every frame; the wrist's height is what varies
+    const mk = (wy: number) => Array.from({ length: 20 }, () => Array.from({ length: 17 }, (_, j) => (j === 10 ? [300, wy] : j === 8 ? [300, wy + 80] : [300, 400])));
+    expect(handOutOfFrame(mk(14), 10, 10, 720)).toBe(true);     // 14 px under the top: nearer than 0.3 of a forearm (24 px)
+    expect(handOutOfFrame(mk(40), 10, 10, 720)).toBe(false);    // half a forearm clear of the top
   });
   it("tells feet below the bottom edge or unseen around landing and release", async () => {
     const { feetOutOfFrame } = await import("../src/engine/metrics");

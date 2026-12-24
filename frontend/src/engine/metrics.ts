@@ -264,6 +264,8 @@ export function droppedFrames(ts: number[], a: number, b: number): boolean {
   return false;
 }
 
+/** How near the top of the picture, in forearms, a wrist around release means the hand is out of it (0: the edge only). */
+export const HAND_OUT = { fore: 0.3 };
 /** metrics.hand_out_of_frame: the bowling wrist at or above the top edge of the picture around release (br-1..br+1). */
 export function handOutOfFrame(kp: Arr3, wr: number, br: number, frameH: number | null | undefined): boolean {
   if (!frameH) return false;
@@ -271,7 +273,17 @@ export function handOutOfFrame(kp: Arr3, wr: number, br: number, frameH: number 
   if (hi <= lo) return false;
   let m = Infinity;
   for (let t = lo; t < hi; t++) m = Math.min(m, kp[t][wr][1]);
-  return m < 0.01 * frameH;
+  // The pose model cannot put a joint outside the picture: a hand that has left the top leaves its wrist pinned just
+  // under the edge. The hand and ball reach about a quarter of a forearm past the wrist, so a wrist nearer the top
+  // than `HAND_OUT.fore` forearms has its hand out of the picture. (On a club clip the wrist sat 1 to 2% of the
+  // height under the top with the hand cut off, and the release read 112.7% at full quality and 101.2% from the same
+  // delivery sent through a messaging app, each shown as measured to 3.) The forearm is the middle one of the clip
+  // (the elbow is the joint before the wrist on the same arm).
+  const fores: number[] = [];
+  for (let t = 0; t < kp.length; t++) { const d = Math.hypot(kp[t][wr][0] - kp[t][wr - 2][0], kp[t][wr][1] - kp[t][wr - 2][1]); if (Number.isFinite(d)) fores.push(d); }
+  fores.sort((p, q) => p - q);
+  const fore = fores.length ? fores[fores.length >> 1] : 0;
+  return m < Math.max(0.01 * frameH, HAND_OUT.fore * fore);
 }
 
 /** metrics.feet_out_of_frame: both ankles below the bottom edge (or not seen) on at least half the frames from just
@@ -532,7 +544,7 @@ export function legStaturePx(c: Ctx, t: number): number | null {
 }
 
 /** Switches of releaseHeight2d, so the accuracy loop can measure each alone. */
-export const REL_H = { stride: true, lostWrist: true, foreMedian: false };
+export const REL_H = { stride: true, lostWrist: true, foreMedian: false, cap: 1.15 };
 
 export function releaseHeight2d(c: Ctx): [number, string, number] | [null, null, null] {
   const s = c.side, br = c.ev.br, { kp, kc } = c;
@@ -564,8 +576,22 @@ export function releaseHeight2d(c: Ctx): [number, string, number] | [null, null,
       return lens.length >= 4 ? lens[1] : NaN;
     };
     const orKeep = (v: number, was: number) => (Number.isFinite(v) ? Math.max(v, was) : was);
-    armPx = orKeep(far(s.c_sh, s.c_el) + far(s.c_el, s.c_wr), armPx);
-    legPx = orKeep(Math.max(far(11, 13) + far(13, 15), far(12, 14) + far(14, 16)), legPx);
+    // A bone in the five frames round the release is not much longer than it is anywhere else in the stride: when it
+    // reads more than `cap` times its (second) longest there, a joint was misread on that frame. (A club clip sent
+    // through a messaging app had the elbow drawn below the shoulder on the release frame: a forearm nearly three
+    // times its length, a bowler sized 5% too tall, and a release 11 points of height lower than the same delivery
+    // read at full quality, against a stated 3.)
+    const bone = (a: number, b: number): number => {
+      const f = far(a, b), near = seg(a, b);
+      return REL_H.cap > 0 && Number.isFinite(f) && Number.isFinite(near) ? Math.max(f, Math.min(near, REL_H.cap * f)) : orKeep(f, near);
+    };
+    if (REL_H.cap > 0) {
+      armPx = bone(s.c_sh, s.c_el) + bone(s.c_el, s.c_wr);
+      legPx = Math.max(bone(11, 13) + bone(13, 15), bone(12, 14) + bone(14, 16), bone(s.c_fhip, s.c_fkn) + bone(s.c_fkn, s.c_fan));
+    } else {
+      armPx = orKeep(far(s.c_sh, s.c_el) + far(s.c_el, s.c_wr), armPx);
+      legPx = orKeep(Math.max(far(11, 13) + far(13, 15), far(12, 14) + far(14, 16)), legPx);
+    }
   }
   // the trunk (mid-shoulder to mid-hip = 0.288 H) averages both shoulders and both hips; side-on only, as its forward
   // lean at release runs along the camera axis from behind or in front and foreshortens it
