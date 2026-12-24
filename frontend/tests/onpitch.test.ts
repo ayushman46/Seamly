@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { solveCamera, isCamera, project, worldOf, type Camera, type Mark, type MarkKind } from "../src/lib/camcal";
 import { measureOnPitch, frameMaps, recordOnPitch, cleanOnPitch, HEEL_Y, TOE_Y } from "../src/lib/onpitch";
+import { releaseHint } from "../src/lib/tracker";
 import type { AnalysisResult } from "../src/types";
 import type { V3 } from "../src/lib/biomech";
 
@@ -173,6 +174,24 @@ describe("measuring on the pitch", () => {
     expect(cleanOnPitch(JSON.parse(JSON.stringify(rec)))).toEqual(rec);
     expect(cleanOnPitch({ ...rec, marks: marks.slice(0, 2) })).toBeNull();
     expect(cleanOnPitch({ ...rec, release: [1, NaN, 2] })!.release).toBeNull();
+  });
+  it("keeps the timed release frame with its record, and gives it to the ball fit", () => {
+    const cam = cams[0][1], o = measureOnPitch(resultFor(cam), cam, BR)!;
+    const marks: Mark[] = [{ end: "bowler", kind: "stump_base", px: [1, 2] }, { end: "bowler", kind: "stump_top", px: [1, 2] }, { end: "batter", kind: "stump_base", px: [1, 2] }, { end: "batter", kind: "stump_top", px: [1, 2] }];
+    const rec = recordOnPitch(o, cam, BR, marks);
+    expect(o.release!.topFrame).not.toBeNull();
+    expect(rec.releaseFrame).toBeCloseTo(o.release!.topFrame!, 3);
+    expect(cleanOnPitch(JSON.parse(JSON.stringify(rec)))!.releaseFrame).toBe(rec.releaseFrame);
+    const hint = releaseHint(rec)!;
+    expect(hint).toEqual([rec.release![2], rec.front ? 0.25 : 0.45, rec.release![1], rec.releaseSigma![1], rec.releaseFrame]);
+    // a record kept before the frame was stored: four numbers, as before, and a frame that is not a number is dropped
+    const old = JSON.parse(JSON.stringify(rec)); delete old.releaseFrame;
+    expect(cleanOnPitch(old)!.releaseFrame).toBeNull();
+    expect(releaseHint(cleanOnPitch(old))).toEqual(hint.slice(0, 4));
+    expect(releaseHint(old)).toEqual(hint.slice(0, 4));
+    expect(cleanOnPitch({ ...rec, releaseFrame: "56" })!.releaseFrame).toBeNull();
+    expect(releaseHint({ ...rec, release: null })).toBeNull();
+    expect(releaseHint(null)).toBeNull();
   });
 });
 

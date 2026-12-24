@@ -2,9 +2,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { setBfcTouchLead } from "../src/engine/events";
+import { CLAMPED, setBfcTouchLead } from "../src/engine/events";
 // (these compare with the Python reference, which times the back foot where it stops; the first-touch lead is tested below)
 setBfcTouchLead(0);
+// (the Python reference pins a moment the clip does not reach to its first or last frame; the app leaves it out)
+CLAMPED.drop = false;
 import { FIXTURES, loadFixture, maxAbsDiff } from "./fixtures";
 import { classifyView, decideBowlingArm, detectEvents, facingDirection, stabilise, strideAcross } from "../src/engine/events";
 import { bodyHeightPx } from "../src/engine/pose2d";
@@ -144,5 +146,35 @@ describe("back-foot contact at first touch", () => {
     expect(Math.max(1, Math.round(0.055 * 25))).toBe(1);
     expect(Math.max(1, Math.round(0.055 * 30))).toBe(2);
     ev.setBfcTouchLead(0.055); expect(ev.BFC_TOUCH_LEAD_S).toBe(0.055); ev.setBfcTouchLead(0);
+  });
+});
+
+describe("a moment the clip does not reach", () => {
+  it("is left out instead of being pinned to the clip's first or last frame", () => {
+    let dropped = 0;
+    for (const name of FIXTURES) for (const c of CASES.events[name] as Any[]) {
+      if (c.fn !== "detect_events") continue;
+      const a = { ...loadFixture(name).calls[c.ref.call][c.ref.index].args, ...c.args };
+      if (c.args.trim) for (const k of ["kp", "kc", "kp_stab", "P", "body_px"]) a[k] = a[k].slice(0, c.args.trim);
+      const sd = a.bowling_arm ? sideForArm(a.bowling_arm) : side(a.side);
+      const run = () => detectEvents(a.kp, a.kc, a.kp_stab, a.P, sd, a.up, a.forward, a.fps, a.body_px, a.sweep_window, a.sweep_peak, a.fixed);
+      const was = run();
+      CLAMPED.drop = true;
+      const now = run();
+      CLAMPED.drop = false;
+      const T = a.kp.length;
+      // the release and the arm-horizontal frame never change; a moment is either the same frame or left out
+      expect(now.br).toBe(was.br); expect(now.uah).toBe(was.uah);
+      for (const k of ["bfc", "ffc", "ft"] as const) {
+        if (now[k] === null && was[k] !== null) {
+          dropped++;
+          expect(now.method[k]).toBeUndefined(); expect(now.confidence[k]).toBeUndefined();
+          expect(was.method[k] === "timing_prior" || was.method[k] === "fixed_offset").toBe(true);
+          if (k === "ft") expect(was.br + Math.trunc(0.5 * a.fps)).toBeGreaterThan(T - 1);
+        } else expect(now[k]).toBe(was[k]);
+      }
+      if (now.bfc === null) expect(now.bfcSettled).toBeNull();
+    }
+    expect(dropped).toBeGreaterThan(0);
   });
 });

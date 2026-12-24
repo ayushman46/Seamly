@@ -293,6 +293,14 @@ function initial(S: Setup, split: number): number[] | null {
   return [p0[0], p0[1], z0, vx, vy, vz, 0, wx, wy, wz];
 }
 
+/**
+ * Parts of the fit that can be switched off, to set one way against the other (tests, and the harnesses that score
+ * the tracker on rendered and real deliveries).
+ *   freeSeenBounce: fit the bounce from the sightings after it whenever two or more follow the bounce the fit found,
+ *   even when the fit that won began with no bounce in view.
+ */
+export const FIT = { freeSeenBounce: true };
+
 interface Solved { th: number[]; cost: number; split: number; S: Setup; obs: BallObs[]; outliers: number[] }
 /** The search itself: every place the bounce could be, outliers dropped, the best fit polished. */
 function solveFlight(cam: Camera, sightings: BallObs[], pri: TrackPriors, quick = false): Solved | null {
@@ -327,6 +335,22 @@ function solveFlight(cam: Camera, sightings: BallObs[], pri: TrackPriors, quick 
       if (!best || fit.cost < best.cost) best = { th: fit.x, cost: fit.cost, split, S };
     }
     if (!best) break;
+    // The winner can be a fit that began as "no bounce in view", moved its bounce earlier as it was fitted, and so
+    // still takes the usual bounce although two or more sightings now follow the bounce it found: the flight after
+    // the bounce WAS seen. Then the bounce is freed and fitted from those sightings, starting from that very fit.
+    // (In simulation a spinner's turn went unreported on one full ball in six, and the call at the stumps was
+    // confident and wrong 13 times in 175, for want of this. Why the search prefers the usual bounce there is not
+    // known; this puts the result right.)
+    if (FIT.freeSeenBounce && !best.S.free) {
+      const b0 = simulate(best.th, t0, [], 0.002, true, obs[n - 1].t + 0.2).bounce;
+      if (b0 && obs.filter((o) => o.t > b0.t).length >= 2) {
+        const S2: Setup = { ...best.S, free: true }, th2 = best.th.slice();
+        th2[7] = b0.vout[0]; th2[8] = b0.vout[1]; th2[9] = b0.vout[2];
+        const fit2 = lmOn((x) => residuals(x, S2, 0.005), th2, S2, 30);
+        const tb2 = simulate(fit2.x, t0, [], 0.002, false, obs[n - 1].t + 0.2).bounce?.t ?? Infinity;
+        if (fit2.x[5] < -3 && obs.filter((o) => o.t > tb2).length >= 2) best = { th: fit2.x, cost: fit2.cost, split: best.split, S: S2 };
+      }
+    }
     // polish at a fine step, then look for sightings the flight cannot pass through
     const fine = lmOn((x) => residuals(x, best!.S, 0.001), best.th, best.S, 20);
     best.th = fine.x; best.cost = fine.cost;
@@ -495,15 +519,8 @@ function describe(th: number[], S: Setup, split: number, outliers: number[]): Tr
     for (let k = 0; k < nSh; k++) q += (r[2 * n + 2 * k] ** 2 + r[2 * n + 2 * k + 1] ** 2) * SHADOW_SIGMA * SHADOW_SIGMA;
     sun = { elevation: (Math.atan2(1, Math.hypot(th[10], th[11])) * 180) / Math.PI, used: nSh, rmsPx: Math.sqrt(q / Math.max(1, nSh)), fall: [th[10], th[11]] };
   }
-  const half = STUMPS_W / 2 + BALL_R;
-  let hitting: "hitting" | "missing" | "close" = "missing";
-  if (st) {
-    const dx = Math.max(0, Math.abs(st.p[0]) - half), dy = Math.max(0, st.p[1] - (STUMP_H + BALL_R));
-    const sx = Number.isFinite(sig[5]) ? sig[5] : 0.05, sy = Number.isFinite(sig[6]) ? sig[6] : 0.1;
-    const inside = dx === 0 && dy === 0;
-    const margin = inside ? Math.min((half - Math.abs(st.p[0])) / sx, (STUMP_H + BALL_R - st.p[1]) / sy) : Math.max(dx / sx, dy / sy);
-    hitting = margin < 1 ? "close" : inside ? "hitting" : "missing";
-  }
+  // (the call here is with the fit's own doubt; withBounceDoubt makes it again once every doubt is in)
+  const hitting = st ? stumpsCall(st.p, sig[5], sig[6]) : "missing";
   return {
     release: { t: back.cross.t, p: back.cross.p, kmh: { value: f0[0], sigma: kmhSigma }, down: (Math.atan2(-v[1], Math.hypot(v[0], v[2])) * 180) / Math.PI },
     pitch: b ? {
@@ -518,6 +535,75 @@ function describe(th: number[], S: Setup, split: number, outliers: number[]): Tr
     sun, rmsPx: Math.sqrt(ss / n), worstPx: worst, used: n, afterBounce: after, outliers,
     samples, theta: th, t0: S.t0, split,
   };
+}
+
+/**
+ * Hitting the stumps, missing them, or too close to say: how far the ball passes from the edge of the wicket (a ball's
+ * width allowed), against how well its place there is known. Within one sigma of the edge, either way, is "close".
+ */
+function stumpsCall(p: V3, sigmaX: number, sigmaY: number): "hitting" | "missing" | "close" {
+  const half = STUMPS_W / 2 + BALL_R, top = STUMP_H + BALL_R;
+  const sx = Number.isFinite(sigmaX) && sigmaX > 0 ? sigmaX : 0.05, sy = Number.isFinite(sigmaY) && sigmaY > 0 ? sigmaY : 0.1;
+  const dx = Math.max(0, Math.abs(p[0]) - half), dy = Math.max(0, p[1] - top), inside = dx === 0 && dy === 0;
+  const margin = inside ? Math.min((half - Math.abs(p[0])) / sx, (top - p[1]) / sy) : Math.max(dx / sx, dy / sy);
+  return margin < 1 ? "close" : inside ? "hitting" : "missing";
+}
+
+/**
+ * How much real bounces differ from the usual one, for a bounce nobody saw: the share of its downward speed the ball
+ * comes up with (usual 0.55), the share of its speed along the ground it keeps (usual 0.87), and how far it turns off
+ * the pitch, degrees. One standard deviation each, for seam bowling on a true pitch; a spinner turns it more than this,
+ * and nobody has measured by how much here, so for spin the doubt across the stumps is still too small.
+ */
+export const UNSEEN = { up: 0.12, along: 0.08, turnDeg: 1.0 } as const;
+
+/**
+ * What an unseen bounce adds to the doubt at the stumps: metres across (dx) and up (dy). The fitted flight is flown
+ * again from where it pitched, with the bounce a standard deviation livelier and deader, keeping more and less of
+ * its speed, and turned each way, and the spread of where it passes the stumps is taken. Null when the ball did not
+ * pitch or does not reach the stumps.
+ */
+export function unseenBounceDoubt(tr: Tracked, u: { up: number; along: number; turnDeg: number } = UNSEEN): { dx: number; dy: number } | null {
+  const last = tr.samples.length ? tr.release.t + tr.samples[tr.samples.length - 1].t : tr.t0;
+  const b = simulate(tr.theta, tr.t0, [], 0.001, true, last + 0.3).bounce;
+  if (!b) return null;
+  const at = (up: number, along: number, turnDeg: number): [number, number] | null => {
+    const sp = Math.hypot(b.vin[0], b.vin[2]) * along, head = Math.atan2(b.vin[0], -b.vin[2]) + (turnDeg * Math.PI) / 180;
+    const s: State = [b.p[0], b.p[1], b.p[2], sp * Math.sin(head), -b.vin[1] * up, -sp * Math.cos(head)];
+    for (let i = 0; i < 4000; i++) {
+      const px = s[0], py = s[1], pz = s[2];
+      step(s, 0.001, 0);
+      if (s[1] < BALL_R) { s[1] = BALL_R; if (s[4] < 0) s[4] = -s[4] * 0.4; }   // a second bounce: keep it on the ground
+      if (s[2] <= STUMPS_Z) { const k = (pz - STUMPS_Z) / (pz - s[2] || 1); return [px + (s[0] - px) * k, py + (s[1] - py) * k]; }
+      if (s[5] >= 0) return null;
+    }
+    return null;
+  };
+  const half = (hi: [number, number] | null, lo: [number, number] | null, c: 0 | 1) => (hi && lo ? (hi[c] - lo[c]) / 2 : NaN);
+  const dUp = half(at(BOUNCE.up + u.up, BOUNCE.along, 0), at(BOUNCE.up - u.up, BOUNCE.along, 0), 1);
+  const dAlong = half(at(BOUNCE.up, BOUNCE.along + u.along, 0), at(BOUNCE.up, BOUNCE.along - u.along, 0), 1);
+  const dTurn = half(at(BOUNCE.up, BOUNCE.along, u.turnDeg), at(BOUNCE.up, BOUNCE.along, -u.turnDeg), 0);
+  if (!Number.isFinite(dUp) || !Number.isFinite(dAlong) || !Number.isFinite(dTurn)) return null;
+  return { dx: Math.abs(dTurn), dy: Math.hypot(dUp, dAlong) };
+}
+
+/**
+ * The last word on the stumps. With fewer than two sightings after the bounce the fit takes the usual bounce exactly,
+ * and its error bars at the stumps came from the flight before the bounce alone, as if every ball bounced alike: a
+ * ball whose bounce nobody saw read "± 1 cm, hitting" and was 16 cm out in height (simulation, n = 266). Such a ball
+ * is given the spread of real bounces (UNSEEN) in its height and its place across the stumps. And for every ball the
+ * call (hitting, missing, too close) is made here, after the camera's doubt and this one are in, not before them.
+ */
+export function withBounceDoubt(tr: Tracked): Tracked {
+  if (!tr.stumps) return tr;
+  let { x, height } = tr.stumps;
+  if (tr.pitch && !tr.stumps.measured) {
+    const d = unseenBounceDoubt(tr);
+    // (no answer from the re-flight: say plainly that the place is not known, by a ball's flight of doubt each way)
+    const dx = d ? d.dx : 0.2, dy = d ? d.dy : 0.3, fin = (v: number) => (Number.isFinite(v) ? v : 0);
+    x = { value: x.value, sigma: Math.hypot(fin(x.sigma), dx) }; height = { value: height.value, sigma: Math.hypot(fin(height.sigma), dy) };
+  }
+  return { ...tr, stumps: { ...tr.stumps, x, height, hitting: stumpsCall(tr.stumps.p, x.sigma, height.sigma) } };
 }
 
 /** Where a tracked ball is at a time after release. */

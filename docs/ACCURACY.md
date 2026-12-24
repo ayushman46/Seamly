@@ -1398,6 +1398,78 @@ confidence (14% wrong at 0.7 and over, 23 to 27% under 0.5: it does not separate
 WhatsApp-quality copies of real clips were lost in a restart and not rebuilt, so "same answer at low quality" was
 not re-measured for this change. 670 unit tests pass; three clips were run end to end in a browser on the build.
 
+## 9x. Second half of the audit round: key moments, the bowler's crop, who is followed, ball tracking (2026-12-24)
+
+The four audits cut off by the restart (key moments, ball tracking, picking the bowler, code defects) were re-run and
+their supported findings built. Each fix was re-measured by its implementer before it went in.
+
+**Key moments (`events.ts`).**
+
+| Change | Measured |
+|---|---|
+| A rise of the bowling arm that starts on the clip's first frame counts | clips cut 0.15 s before the release (23 with hand labels): release error 31.0 -> 4.6 ms, wrong arm 2 of 19 -> 0. Whole clips: one changes (ipl01, release 9 -> 8; frame 8 is the arm at the top with the ball in the hand) |
+| Back foot's first touch is 0.07 s before it stops (was 0.055): two frames at 24 to 30 fps | 16 hand labels: mean 46.6 -> 36.5 ms, bias +21 -> +1; better on 5, worse on 1 by a frame. In-sample: the same labels the 0.055 came from |
+| A landing or follow-through that typical timing puts outside the analysed frames is left out, not pinned to the first or last frame | follow-through on the last frame 21 of 73 stored clips -> 0; back-foot landing on frame 0 with nothing before it 5 -> 2 |
+| A video that skipped frames between the back foot and the follow-through: a tip, and readings at the landings shown as estimates | with every second frame gone the landings came out 90 to 165 ms early. No stored clip is flagged. Putting the missing frames back (which restores them to 2 to 10 ms) is prototyped, not built |
+
+Across 98 stored runs: bowling arm and view unchanged on all; 28 have a moment moved or left out; 5 rated readings
+moved (club side-on back knee 172 -> 160, both "good").
+
+The rendered bowlers cannot score foot landings: their feet slide at 2 to 3.5 m/s through the scripted landing
+times, so the "16 ms early" in 9v is the truth file, not the rule. On real hand labels the foot cue is late, not
+early. Nothing was changed to suit the rendered figure.
+
+**The replay's kinetic-chain verdict is off.** On every rendered clip timed finely enough to be given one, the
+replay said "out of sequence" when the true order was in sequence (the hip line seen from the side turns in depth
+only; its peak fell on the start of the search on 10 of 11). The bars are still drawn.
+
+**The bowler's crop (`detector.ts`, `tracking.ts` `CROP2`).** When a wrist or elbow lies within 6% of the pose
+crop's edge and the picture goes on beyond it, the pose model is run once more on a crop grown 30% that way, and the
+second answer is kept only if that wrist's confidence did not fall. Fires on 25 of 2,511 real frames (13 of 39
+clips), kept on 21. Blind judging of all 28 firing frames (A and B shuffled): app better 9, worse 1 (small), no
+difference 16, cannot tell 1, and on the one frame where the wider crop took in another person the guard kept the
+first answer. Largest gain: crouchend at release, wrist about 14 cm nearer the hand. Release height then fell on two
+front-on clips (crouchend 115.9 -> 112.2, ipl01 112.6 -> 105.1) because the arm, part of how the bowler is sized,
+is now longer; neither has a hand-measured value and neither is rated.
+
+**Who is followed (`tracking.ts`, `bowler.ts`).** A track is no longer ended by a forbidden pairing costing a
+million: every pairing now costs at most what "no match" costs (nz_g's bowler is followed through the
+follow-through; chosen person and boxes inside the window identical on all 141 stored scans). A person with both
+hands above the head for as long as one hand is marked down (the umpire pulling a jumper off): the first choice
+changes on one clip, from the umpire to the batter, still not the bowler. Offering near-deliveries under "Other
+deliveries" is built and switched off (`SELECT.offer`): it put the real bowler second on the two clips where an
+umpire or fielder is followed, and offered four people who were not bowling, each shown and counted as a delivery.
+Three real clips of 43 still follow the wrong person.
+
+**Independent review of this change** (a reviewer who saw only the diff) found seven defects, all fixed before
+release: the first version of the tracker change could hand one person's track to a neighbour (reproduced, now a
+unit test); a release set by hand in the ball tracker was overridden by the frame timed on the pitch; the
+skipped-frames rule could not be lifted by confirming the landings; near-deliveries were counted as deliveries
+(hence the switch above); the replay showed "Back foot contact" on another moment's frame when the landing was left
+out; and a left-out landing narrowed the check on the non-bowling arm to two frames.
+
+**Same answer at WhatsApp quality** (eight real clips re-encoded to 848 px and 900 kbit/s, run in a browser on this
+build, against their full-quality answers): bowling arm and view the same on 8 of 8; release frame the same on 7,
+two frames (33 ms) out on one 60 fps clip; foot landings the same or one frame out on 7, two frames on one.
+
+**Ball tracking (`balltrack.ts`, `tracker.ts`, `pitchmap.ts`, `onpitch.ts`).**
+
+| Change | Measured |
+|---|---|
+| The timed release frame is kept with the pitch record and used on every path | 9 rendered clips: speed error 2.1% -> 1.2%. Three gun clips on those paths: 5.5% -> 4.3% (one of three worse by 1.3 points) |
+| "Since last time" states a change in pace, spread or good-length share only beyond twice its standard error | an unchanged bowler was told of a pace change 45 to 81% of the time (simulated days of 3 to 24 balls); now 0 to 9%. A real change is stated less often; not measured |
+| The ball's clock uses the video's own frame times after the analysed frames | time since release 38% and 54% short on the two stored clips with uneven timing -> under 0.5%. No ball was tracked on those two, so this is arithmetic |
+| A bounce nobody saw carries doubt to the stumps; the hitting/missing call is made last | height at the stumps stated +-1.3 cm and 16 cm out -> +-12 to 19 cm, holding the truth 76 to 84% of the time; confident wrong calls 46 -> 9 across four simulated sets; about 170 calls that were confident and right become "too close to call" |
+| When the ball was seen after the bounce the fit frees the bounce | simulation only: spin, turn of 1.5 degrees or more named 124 -> 148 of 149; stumps calls wrong 13 -> 6 of 175. No rendered or real clip on disk takes this path |
+
+Speed on the three gun clips (+5.1, -2.7, -5.2%), the refusal of the fourth, and every figure on the nine rendered
+clips are unchanged by the whole set.
+
+**Not built.** Movement naming at 2 sigma (a trade: straight balls named as moving 5.4% -> 1.0%, real swing named
+96% -> 90%). A floor on the line's error when the app finds the pitch itself. Gap filling for skipped frames. A
+clip that ends just after the release (no fix found). A follow-through cue on a foot still in the air (no test for
+"the foot is down" works).
+
 ## 10. Still to do
 
 - Telling an umpire's signal or a fielder from a bowler when the clip has no clear delivery near the camera (§9j), and the

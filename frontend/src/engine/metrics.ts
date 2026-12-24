@@ -227,6 +227,7 @@ export interface Ctx {
   fps_unique?: number | null;   // distinct frames per real second (repeated frames add no information)
   oblique?: boolean;            // camera well off the pitch line: no plane-specific measurement is rated
   frame_h?: number | null;      // picture height in keypoint pixels (to tell a hand above the frame)
+  gappy?: boolean;              // the video skipped frames between the back foot landing and the follow-through (pipeline's check)
   not_delivery?: boolean;       // the clip does not look like a bowling delivery (pipeline's check): nothing is measured
 }
 
@@ -234,6 +235,10 @@ export const HAND_OUT_NOTE = "The bowling hand goes above the top of the picture
   + "Leave room above the bowler's head.";
 export const HAND_OUT_TIP = "The bowling hand goes above the top of the picture at release, so release height isn't measured: leave "
   + "room above the bowler's head.";
+export const GAP_NOTE = "This video skipped frames during the delivery, so the foot landings are less sure. Confirm them on the timeline to measure this.";
+/** Shown as a capture tip with it. */
+export const GAP_TIP = "This video skipped frames during the delivery (some phones and messaging apps do this), so the foot landings and the "
+  + "timings between them are less sure. Use the original file from the camera if you have it.";
 export const BR_NOTE = "The release frame is an estimate in this clip (no clear arm swing was read). Confirm it on the timeline to measure this.";
 export const NOT_DELIVERY_NOTE = "This does not look like a bowling delivery, so nothing is measured.";
 export const ALIGN_NOTE = "Worked out from how wide the shoulders and hips look in the picture. One camera can be 10 to 35 degrees out "
@@ -246,6 +251,17 @@ const FEET_METRICS = ["front_knee_ffc", "front_knee_br", "front_knee_flexion", "
   "release_height_pct", "head_offset_br"];
 export const FEET_OUT_TIP = "The bowler's feet are out of the picture around front-foot contact, so the foot contacts are estimated "
   + "and the knees, stride and timings can't be measured. Keep the whole body in the frame, feet included.";
+
+/** Did the video skip frames between frames a and b (video frame numbers)? A step of 1.5 usual steps or more counts,
+ * the usual step being the middle one of the whole clip. */
+export function droppedFrames(ts: number[], a: number, b: number): boolean {
+  const steps: number[] = [];
+  for (let i = 1; i < ts.length; i++) if (Number.isFinite(ts[i] - ts[i - 1]) && ts[i] > ts[i - 1]) steps.push(ts[i] - ts[i - 1]);
+  if (steps.length < 4) return false;
+  const usual = steps.slice().sort((x, y) => x - y)[steps.length >> 1];
+  for (let i = Math.max(1, a + 1); i <= Math.min(ts.length - 1, b); i++) if (ts[i] - ts[i - 1] >= 1.5 * usual) return true;
+  return false;
+}
 
 /** metrics.hand_out_of_frame: the bowling wrist at or above the top edge of the picture around release (br-1..br+1). */
 export function handOutOfFrame(kp: Arr3, wr: number, br: number, frameH: number | null | undefined): boolean {
@@ -331,7 +347,7 @@ export const EXPECTED: Record<string, [number, number]> = { release_height_pct: 
  * the accuracy loop can measure it alone. `brSure`: release confidence under which what is read at the release is an
  * estimate. */
 export const GATES = { expected: true, plausible: true, brSure: 0.5, align: true, relSideOnly: true, headInfo: true, strideInfo: true,
-  notDelivery: true, spread: true, timingMargin: true, elbow: true };
+  notDelivery: true, gappy: true, spread: true, timingMargin: true, elbow: true };
 
 /** metrics._metric. Outside `needs` the value is kept as a rough 3D estimate but not rated, not scored and not
  * used for coaching priorities. */
@@ -905,6 +921,14 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
         Object.assign(m, { rating: "unrated", reliability: "estimate", confidence: pyMin(m.confidence, 0.25), note: m.note || BR_NOTE });
       }
     }
+  }
+  // frames missing inside the delivery: a foot landing is found from how the foot moves from frame to frame, and with
+  // every second frame gone both landings came out 90 to 165 ms early. What is read at a landing is an estimate.
+  if (GATES.gappy && c.gappy) for (const m of metrics) {
+    const evs = (m.event || "").split("-");
+    if ((evs.includes("bfc") || evs.includes("ffc")) && m.value !== null && m.reliability === "measured"
+      && !(evs.filter((e) => e === "bfc" || e === "ffc").every((e) => ev.method[e as "bfc" | "ffc"] === "user")))
+      Object.assign(m, { rating: "unrated", reliability: "estimate", confidence: pyMin(m.confidence, 0.25), note: m.note || GAP_NOTE });
   }
   // not a delivery at all: a number about it is not a bowling measurement
   if (GATES.notDelivery && c.not_delivery) for (const m of metrics) if (m.value !== null) {

@@ -127,12 +127,41 @@ describe("one day against the day before", () => {
     expect(sinceLast(now)).toBeNull();
     expect(sinceLast([...old.slice(0, 2), ...now])).toBeNull();
   });
-  it("says what changed", () => {
+  it("says what changed, when the change is clear of what so few balls can show", () => {
     const r = sinceLast([...old, ...now])!;
     expect(r.n).toBe(3); expect(r.nBefore).toBe(3);
+    // 5 km/h between two tight days of three: just clear of twice its standard error (2.5 km/h)
     expect(r.text).toContain("5 km/h quicker on average (125, was 120)");
-    expect(r.text).toContain("lengths tighter");
+    // three lengths 3.3 m apart against three 0.4 m apart: from three balls a day that is not yet a change
+    expect(r.text).toContain("lengths grouped about the same (0.4 m, was 3.3 m)");
+    expect(r.text).toContain("about the same share on a good length (100%, was 33%)");
+    expect(r.text).toContain("From 3 and 3 balls, differences of this size are not yet a change.");
     expect(sinceLast([...old, ...now], r.before)).toBeNull();   // nothing before the first day
+  });
+  it("calls two days about the same when the difference is inside their own scatter", () => {
+    // the same bowler twice: 2 km/h apart on average, each day's balls 3 km/h apart
+    const d1 = [117, 120, 123, 119, 121, 120].map((k, i) => mb("p" + i, at(3, i), k, 6 + 0.4 * i));
+    const d2 = [119, 122, 125, 121, 123, 122].map((k, i) => mb("q" + i, at(5, i), k, 5.6 + 0.5 * i));
+    const r = sinceLast([...d1, ...d2])!;
+    expect(r.text).toContain("about the same pace (122 km/h, was 120)");
+    expect(r.text).not.toMatch(/quicker|slower|tighter|more spread/);
+    expect(r.text).toContain("lengths grouped about the same");
+    // identical days: nothing to hedge
+    const same = sinceLast([...d1, ...d1.map((x, i) => ({ ...x, id: "s" + i, created: at(5, i) }))])!;
+    expect(same.text).toBe("about the same pace (120 km/h); 83% on a good length, as before; lengths grouped about the same (0.7 m).");
+  });
+  it("states a clear change in pace, in grouping and in the good-length share", () => {
+    const d1 = Array.from({ length: 12 }, (_, i) => mb("p" + i, at(3, i), 118 + (i % 3), 2 + 0.9 * i));          // 2 to 11.9 m: all over the place
+    const d2 = Array.from({ length: 12 }, (_, i) => mb("q" + i, at(5, i), 128 + (i % 3), 6.2 + 0.1 * i));        // all on a good length
+    const r = sinceLast([...d1, ...d2])!;
+    expect(r.text).toContain("10 km/h quicker on average (129, was 119)");
+    expect(r.text).toContain("100% on a good length (was 17%)");
+    expect(r.text).toContain("lengths tighter (0.4 m, was 3.2 m)");
+    expect(r.text).not.toContain("not yet a change");
+    // and the other way round
+    const back = sinceLast([...d1.map((x, i) => ({ ...x, created: at(5, i) })), ...d2.map((x, i) => ({ ...x, created: at(3, i) }))])!;
+    expect(back.text).toContain("10 km/h slower on average (119, was 129)");
+    expect(back.text).toContain("lengths more spread");
   });
 });
 

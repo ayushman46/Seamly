@@ -137,3 +137,14 @@ describe("the ball is bowled before it is played, 2026-12-23 rule", () => {
     expect(pick(120)).toBe(2);
   });
 });
+
+describe("a clip that starts with the bowling arm already down", () => {
+  it("still counts the rise that begins on the first frame", async () => {
+    const { upswings } = await import("../src/engine/events");
+    const lift = [-0.6, -0.3, 0.1, 0.6, 1.0, 0.7, 0.2, -0.3, -0.5, -0.5, -0.5, -0.5];
+    const ups = upswings(lift, 0, lift.length - 1, 30);
+    expect(ups.map((u) => [u[0], u[1]])).toEqual([[0, 4]]);
+    // and one that starts a frame later is found as before
+    expect(upswings([-0.4, ...lift], 0, lift.length, 30).map((u) => [u[0], u[1]])).toEqual([[1, 5]]);
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitBall, isTracked, trackedAt, type BallObs, type Tracked } from "../src/lib/balltrack";
+import { fitBall, isTracked, trackedAt, withBounceDoubt, unseenBounceDoubt, UNSEEN, FIT, type BallObs, type Tracked } from "../src/lib/balltrack";
 import { solveCamera, project, worldOf, type Camera, type Mark, type MarkId } from "../src/lib/camcal";
 import { fly, ballAt, aimAt, STUMPS_Z } from "../src/lib/flight";
 import type { V3 } from "../src/lib/biomech";
@@ -111,4 +111,108 @@ describe("ball flight from one camera", () => {
     expect(tr.afterBounce).toBe(0);
     void STUMPS_Z;
   });
+});
+
+describe("the doubt of a bounce nobody saw", () => {
+  const pri = (b: Ball, fps: number) => ({ releaseT: 10, releaseZ: b.from[2], releaseHeight: b.from[1], fps });
+  /** The sightings up to the frame after the ball pitched: the flight after the bounce was not seen. */
+  const cutAtBounce = (shot: ReturnType<typeof film>) => shot.obs.filter((o) => o.t - 10 < shot.path.pitch!.t + 1 / 60);
+  const straight: Ball = { kmh: 130, length: 6.5, line: 0, swing: 0, from: [-0.5, 2.05, -1.4] };
+
+  it("gives the height and the place across the stumps the spread of real bounces, and leaves the figures where they were", () => {
+    const cam = calibrated(PHONE), shot = film(PHONE, straight, 60, 0);
+    const tr = fitBall(cam, cutAtBounce(shot), pri(straight, 60)) as Tracked;
+    expect(isTracked(tr)).toBe(true);
+    expect(tr.stumps!.measured).toBe(false); expect(tr.deviation).toBeNull(); expect(tr.afterBounce).toBeLessThan(2);
+    // as fitted: the usual bounce taken exactly, and a doubt of a centimetre or two that knows nothing of the pitch
+    expect(tr.stumps!.height.sigma).toBeLessThan(0.05);
+    const out = withBounceDoubt(tr), d = unseenBounceDoubt(tr)!;
+    expect(out.stumps!.height.value).toBe(tr.stumps!.height.value); expect(out.stumps!.x.value).toBe(tr.stumps!.x.value);
+    expect(out.stumps!.height.sigma).toBeCloseTo(Math.hypot(tr.stumps!.height.sigma, d.dy), 6);
+    expect(out.stumps!.x.sigma).toBeCloseTo(Math.hypot(tr.stumps!.x.sigma, d.dx), 6);
+    // 6.5 m from the stumps: a livelier or deader pitch moves the height by a hand's width or more, a degree of seam by 11 cm
+    expect(d.dy).toBeGreaterThan(0.1); expect(d.dy).toBeLessThan(0.35);
+    expect(d.dx).toBeCloseTo(Math.tan((UNSEEN.turnDeg * Math.PI) / 180) * 6.5, 1);
+    // nothing else is touched
+    expect(out.release).toBe(tr.release); expect(out.pitch).toBe(tr.pitch); expect(out.swing).toBe(tr.swing);
+  });
+
+  it("covers a ball that came off a livelier pitch than usual, which the fit's own doubt did not", () => {
+    const cam = calibrated(PHONE), lively = { ...straight, bounce: { up: 0.67, along: 0.9 } }, shot = film(PHONE, lively, 60, 0);
+    const tr = fitBall(cam, cutAtBounce(shot), pri(lively, 60)) as Tracked, out = withBounceDoubt(tr);
+    const miss = Math.abs(tr.stumps!.height.value - shot.path.stumps!.p[1]);
+    expect(miss).toBeGreaterThan(0.08);                               // the usual bounce is not this pitch's
+    expect(miss).toBeGreaterThan(2 * tr.stumps!.height.sigma);        // and the fit's own range said it could not be
+    expect(miss).toBeLessThan(2 * out.stumps!.height.sigma);
+  });
+
+  it("grows with how far the ball still has to go after it pitches", () => {
+    const cam = calibrated(PHONE);
+    const of = (length: number) => { const b = { ...straight, length }, shot = film(PHONE, b, 60, 0); return unseenBounceDoubt(fitBall(cam, cutAtBounce(shot), pri(b, 60)) as Tracked)!; };
+    const full = of(3.5), short = of(9);
+    expect(short.dx).toBeGreaterThan(2 * full.dx); expect(short.dy).toBeGreaterThan(full.dy);
+  });
+
+  it("will not call hitting or missing a ball whose unseen bounce could take it either way", () => {
+    // pitching in line, a good length: the usual bounce takes it into the top half of the stumps
+    const cam = calibrated(PHONE), shot = film(PHONE, straight, 60, 0);
+    const tr = fitBall(cam, cutAtBounce(shot), pri(straight, 60)) as Tracked;
+    expect(tr.stumps!.hitting).toBe("hitting");
+    expect(withBounceDoubt(tr).stumps!.hitting).toBe("close");
+    // a ball a long way outside off stump is missing whatever the pitch does
+    const wide = { ...straight, line: -0.9 }, shotW = film(PHONE, wide, 60, 0);
+    const trW = withBounceDoubt(fitBall(cam, cutAtBounce(shotW), pri(wide, 60)) as Tracked);
+    expect(trW.stumps!.measured).toBe(false); expect(trW.stumps!.hitting).toBe("missing");
+  });
+
+  it("adds nothing when the bounce was seen, or when the ball did not pitch, but makes the call with the doubt as it finally stands", () => {
+    const cam = calibrated(PHONE), ball = { ...straight, length: 5 }, shot = film(PHONE, ball, 60, 0);
+    const tr = fitBall(cam, shot.obs, pri(ball, 60)) as Tracked;
+    expect(tr.stumps!.measured).toBe(true); expect(tr.stumps!.hitting).toBe("hitting");
+    const out = withBounceDoubt(tr);
+    expect(out.stumps!.height).toEqual(tr.stumps!.height); expect(out.stumps!.x).toEqual(tr.stumps!.x); expect(out.stumps!.hitting).toBe("hitting");
+    // the camera's doubt, added after the fit made its call (withCameraDoubt): the call follows it now
+    const wider: Tracked = { ...tr, stumps: { ...tr.stumps!, x: { value: tr.stumps!.x.value, sigma: 0.4 } } };
+    expect(wider.stumps!.hitting).toBe("hitting");
+    expect(withBounceDoubt(wider).stumps!.hitting).toBe("close");
+    expect(withBounceDoubt(wider).stumps!.x.sigma).toBe(0.4);
+    // a ball that pitches at the batter's feet has almost no flight left for the bounce to change
+    const toss = { ...BALL, length: 0.4, kmh: 120 }, tt = fitBall(cam, film(PHONE, toss, 60, 0).obs, pri(toss, 60)) as Tracked;
+    if (tt.stumps && tt.pitch && !tt.stumps.measured) { const d = unseenBounceDoubt(tt)!; expect(d.dy).toBeLessThan(0.03); expect(d.dx).toBeLessThan(0.02); }
+    // and one that did not pitch at all has no bounce to doubt
+    const noPitch: Tracked = { ...tr, pitch: null };
+    expect(withBounceDoubt(noPitch).stumps!.height).toEqual(tr.stumps!.height);
+    expect(withBounceDoubt({ ...tr, stumps: null }).stumps).toBeNull();
+  });
+});
+
+describe("a bounce that was seen is fitted from what was seen", () => {
+  // a slow ball pitched well up on a dead pitch (it comes up with 0.42 of its downward speed, not the usual 0.55),
+  // followed for ten frames after it pitches
+  const slow: Ball = { kmh: 80, length: 4, line: 0.05, swing: 0, from: [-0.5, 2.05, -1.4], bounce: { up: 0.42, along: 0.87 } };
+  const pri = { releaseT: 10, releaseZ: slow.from[2], releaseHeight: slow.from[1], fps: 60 };
+  it("does not take the usual bounce when sightings follow the bounce the fit found", () => {
+    const cam = calibrated(PHONE), shot = film(PHONE, slow, 60, 0, 0.2), truth = shot.path.stumps!.p[1];
+    try {
+      FIT.freeSeenBounce = false;
+      const off = fitBall(cam, shot.obs, pri) as Tracked;
+      // as it was: the usual bounce, though the ball was seen after it, and a height 20 cm out stated to half a centimetre
+      expect(off.afterBounce).toBeGreaterThanOrEqual(8);
+      expect(off.stumps!.measured).toBe(false); expect(off.deviation).toBeNull();
+      expect(Math.abs(off.stumps!.height.value - truth)).toBeGreaterThan(0.15);
+      expect(off.stumps!.height.sigma).toBeLessThan(0.02);
+      FIT.freeSeenBounce = true;
+      const on = fitBall(cam, shot.obs, pri) as Tracked;
+      expect(on.afterBounce).toBeGreaterThanOrEqual(8);
+      expect(on.stumps!.measured).toBe(true); expect(on.deviation).not.toBeNull();
+      expect(Math.abs(on.stumps!.height.value - truth)).toBeLessThan(0.03);
+      expect(Math.abs(on.stumps!.height.value - truth)).toBeLessThan(on.stumps!.height.sigma);
+      expect(Math.abs(on.deviation!.value)).toBeLessThan(0.3);          // it went straight on
+      expect(on.rmsPx).toBeLessThan(off.rmsPx);
+      // what the bounce does not touch stays put
+      expect(Math.abs(on.release.kmh.value - slow.kmh)).toBeLessThan(2.5);
+      expect(Math.abs(on.pitch!.length.value - slow.length)).toBeLessThan(0.1);
+    } finally { FIT.freeSeenBounce = true; }
+  });
+  it("is on as shipped", () => { expect(FIT.freeSeenBounce).toBe(true); });
 });

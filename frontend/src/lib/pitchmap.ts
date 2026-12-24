@@ -125,30 +125,48 @@ export function targetHits(balls: MapBall[], key: TargetKey, batter: "right" | "
   return { n: pitched.length, hit: hits.length, near: pitched.filter((b) => !inside(b, 0, 0) && inside(b, 0.3, 0.08)).length, ids: hits.map((b) => b.id) };
 }
 
+/** A pitch marked afresh each day moves that day's speeds together by about this much, km/h (docs/ACCURACY.md): two
+ * days' averages cannot be told apart more finely than this, however many balls were bowled. */
+export const DAY_KMH = 1.5;
 /**
  * One day's balls against the day before it: pace, how many pitched on a good length, and how tightly the lengths
  * were grouped. `dayKey` is a days() key, or null for the newest day. Null when either day has fewer than three balls
  * (a difference between two or three balls says nothing).
+ *
+ * A change is stated only when it is more than twice its own standard error; otherwise the two days are "about the
+ * same". (Stating every difference, a bowler who had not changed at all was told of a change in pace on 45 to 80 days
+ * in 100, and of a change in grouping or in the good-length share about as often: with a handful of balls a day the
+ * averages move that much by themselves.)
  */
 export function sinceLast(balls: MapBall[], dayKey: string | null = null): { day: string; before: string; n: number; nBefore: number; text: string } | null {
   const ds = days(balls), i = dayKey === null ? 0 : ds.findIndex((d) => d.key === dayKey);
   if (i < 0 || i + 1 >= ds.length) return null;
   const of = (key: string) => balls.filter((b) => new Date(b.created * 1000).toDateString() === key);
-  const a = summarise(of(ds[i].key)), b = summarise(of(ds[i + 1].key));
+  const ba = of(ds[i].key), bb = of(ds[i + 1].key), a = summarise(ba), b = summarise(bb);
   if (!a || !b || a.balls < 3 || b.balls < 3) return null;
   const parts: string[] = [];
-  const dk = a.kmh.mean - b.kmh.mean;
-  parts.push(Math.abs(dk) < 1 ? `the same pace (${Math.round(a.kmh.mean)} km/h)` : `${Math.abs(dk).toFixed(0)} km/h ${dk > 0 ? "quicker" : "slower"} on average (${Math.round(a.kmh.mean)}, was ${Math.round(b.kmh.mean)})`);
-  const good = (s: MapSummary) => s.bands.find((x) => x.name === "Good length")?.pct ?? 0;
+  let unsure = false;   // a difference was there to see, but too small for this many balls
+  // pace: the scatter of each day's balls, and the day's own pitch marks
+  const dk = a.kmh.mean - b.kmh.mean, ka = Math.round(a.kmh.mean), kb = Math.round(b.kmh.mean);
+  const seK = Math.sqrt(sd(ba.map((x) => x.kmh)) ** 2 / a.balls + sd(bb.map((x) => x.kmh)) ** 2 / b.balls + 2 * DAY_KMH * DAY_KMH);
+  if (Math.abs(dk) > 2 * seK) parts.push(`${Math.abs(dk).toFixed(0)} km/h ${dk > 0 ? "quicker" : "slower"} on average (${ka}, was ${kb})`);
+  else { parts.push(ka === kb ? `about the same pace (${ka} km/h)` : `about the same pace (${ka} km/h, was ${kb})`); unsure ||= ka !== kb; }
+  const good = (s: MapSummary) => s.bands.find((x) => x.name === "Good length")!;
   if (a.pitched >= 3 && b.pitched >= 3) {
-    const ga = good(a), gb = good(b);
-    parts.push(ga === gb ? `${ga}% on a good length, as before` : `${ga}% on a good length (was ${gb}%)`);
+    // the share on a good length: two shares of so few balls differ by chance (the pooled share says by how much)
+    const ga = good(a), gb = good(b), p = (ga.n + gb.n) / (a.pitched + b.pitched);
+    const seP = Math.sqrt(p * (1 - p) * (1 / a.pitched + 1 / b.pitched));
+    if (Math.abs(ga.n / a.pitched - gb.n / b.pitched) > 2 * seP) parts.push(`${ga.pct}% on a good length (was ${gb.pct}%)`);
+    else { parts.push(ga.pct === gb.pct ? `${ga.pct}% on a good length, as before` : `about the same share on a good length (${ga.pct}%, was ${gb.pct}%)`); unsure ||= ga.pct !== gb.pct; }
     if (a.group && b.group) {
-      const d = a.group.length - b.group.length;
-      parts.push(Math.abs(d) < 0.2 ? `lengths grouped about the same (${a.group.length.toFixed(1)} m)` : `lengths ${d < 0 ? "tighter" : "more spread"} (${a.group.length.toFixed(1)} m, was ${b.group.length.toFixed(1)} m)`);
+      // a spread measured from n balls is itself known to about spread / sqrt(2 (n - 1))
+      const d = a.group.length - b.group.length, la = a.group.length.toFixed(1), lb = b.group.length.toFixed(1);
+      const seG = Math.sqrt(a.group.length ** 2 / (2 * (a.pitched - 1)) + b.group.length ** 2 / (2 * (b.pitched - 1)));
+      if (Math.abs(d) > 2 * seG) parts.push(`lengths ${d < 0 ? "tighter" : "more spread"} (${la} m, was ${lb} m)`);
+      else { parts.push(la === lb ? `lengths grouped about the same (${la} m)` : `lengths grouped about the same (${la} m, was ${lb} m)`); unsure ||= la !== lb; }
     }
   }
-  return { day: ds[i].key, before: ds[i + 1].key, n: a.balls, nBefore: b.balls, text: parts.join("; ") + "." };
+  return { day: ds[i].key, before: ds[i + 1].key, n: a.balls, nBefore: b.balls, text: parts.join("; ") + "." + (unsure ? ` From ${a.balls} and ${b.balls} balls, differences of this size are not yet a change.` : "") };
 }
 
 /** Where the hand lets go, ball after ball: the average place and how far it wanders (standard deviations, three balls or more). */

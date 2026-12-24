@@ -13,12 +13,12 @@ import { Lifter, cocoToH36m } from "./lifter";
 import { FrameSource, repeatedFraction, segmentShots, signature, sigDistance, videoInfoDict,
   type Signature, type VideoInfo } from "./video";
 import { IDENTITY, MotionEstimator, appearance, detectionsByTrack, toGrey, track, type FrameDets, FLOW_SIZE } from "./tracking";
-import { bowlerFirst, bowlerLead, isDelivery, scoreTracks, trackScoreDict, type Detection, type TrackScore, type TrackScoreDict } from "./bowler";
+import { bowlerFirst, bowlerLead, isDelivery, offerNear, scoreTracks, trackScoreDict, type Detection, type TrackScore, type TrackScoreDict } from "./bowler";
 import { ARMNET, loadArmNet, traceArms } from "./armnet";
 import { armImplausible, IMPL, assemble, bodyHeightPx, fixArmGlitches, fixSwaps, hampel, interpolateGaps, mendLostArms, MEND, smoothKeypoints } from "./pose2d";
 import { armPeakSpeed, bestUpswing, classifyView, decideBowlingArm, detectEvents, facingDirection, mendWristSpikes, releaseBetween, sizeTrend, stabilise, strideAcross, wristLift } from "./events";
 import { estimateWorldFrame, reconstruct } from "./kinematics";
-import { FEET_OUT_TIP, HAND_OUT_TIP, compute, feetOutOfFrame, handOutOfFrame, type Ctx } from "./metrics";
+import { FEET_OUT_TIP, GAP_TIP, HAND_OUT_TIP, compute, droppedFrames, feetOutOfFrame, handOutOfFrame, type Ctx } from "./metrics";
 import { coach } from "./coaching";
 import { exportMesh, worldToThree } from "./body";
 import { COCO_FLIP, COCO_NAMES, H36M_FLIP, H36M_NAMES, H36M_PARENTS, PELVIS, eventsAsDict, sideForArm, toWorld,
@@ -235,7 +235,9 @@ function select(info: VideoInfo, perShot: Map<number, Detection[]>, opts: Option
     else throw new AnalysisError("We couldn't find a bowling delivery in this video. Make sure the bowler's full body is visible "
       + "from run-up to follow-through, ideally filmed side-on or from behind the bowler.");
   }
-  deliveries = bowlerLead(deliveries, scores.filter((x) => opts.shot === null || !perShot.has(opts.shot) || x.shot === opts.shot), stride, fps);
+  const pool = scores.filter((x) => opts.shot === null || !perShot.has(opts.shot) || x.shot === opts.shot);
+  // (people whose sweep fell just short of a delivery follow the deliveries, so that the user can pick them)
+  deliveries = offerNear(bowlerLead(deliveries, pool, stride, fps), pool);
   const best = deliveries[0].score;
   deliveries = deliveries.filter((d, i) => i === 0 || (d.legs_visibility >= 0.5 && d.score >= 0.4 * best));
   const uniq: TrackScore[] = [];
@@ -492,7 +494,8 @@ async function stageA(src: FrameSource, opts: Options, models: Models, prog: Pro
         crops.push(x1 - x0 > 4 && y1 - y0 > 4 ? greyOf(gctx.getImageData(x0, y0, x1 - x0, y1 - y0).data, x1 - x0, y1 - y0, x0, y0, gs) : null);
       } else crops.push(null);
     }
-    const rp = b ? await models.pose.refineCrop(v, W, H, b, fr) : null, vis = seen.get(fr);
+    // (with a second look on a taller or wider crop when a raised hand came out at the crop's edge: detector.ts CROP2)
+    const rp = b ? await models.pose.refineCropEdge(v, W, H, b, fr) : null, vis = seen.get(fr);
     clock("joints: crop model", tc);
     if (rp && dbgRaw) rawRefined.push({ frame: fr, kps: rp.kps.map((p) => [...p]), kcs: [...rp.kcs], extra: rp.extra ?? null });
     if (rp && vis) rp.kcs = rp.kcs.map((c, j) => Math.min(c, 0.15 + 1.2 * vis[j]));
@@ -891,7 +894,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   // or its wrist read onto the bowling arm between landing and release): placed like an arm the picture showed was
   // not there, counted as an estimate, and the figure fitted to that. The bowling arm's joints are not touched.
   {
-    const e = L.ev, imp = armImplausible(kpR, kc, arm === "right" ? 0 : 1, (e.bfc ?? e.br) - 1, e.br, (e.ft ?? T - 3) + 2, realFps);
+    const e = L.ev, imp = armImplausible(kpR, kc, arm === "right" ? 0 : 1, (e.bfc ?? 0) - 1, e.br, (e.ft ?? T - 3) + 2, realFps);
     const also = imp.long.map((v, t) => v || imp.copy[t]);
     // (and the frames beside those that look the same fault, a little less plainly: one misreading, not an arm that flickers)
     if (IMPL.grow) for (const step of [1, -1]) for (let t = step > 0 ? 1 : also.length - 2; t >= 0 && t < also.length; t += step) if (!also[t] && imp.like[t] && also[t - step]) also[t] = true;
@@ -931,8 +934,10 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
       }
     }
   }
+  const gappy = droppedFrames(tsAll, f0 + Math.max(0, (ev.bfc ?? ev.ffc ?? ev.br - Math.round(0.35 * realFps)) - Math.round(0.1 * realFps)),
+    f0 + Math.min(T - 1, ev.ft ?? ev.br + Math.round(0.5 * realFps)));
   const ctx: Ctx = { P, W: Wd, kp: kpS, kc, side, wf, view: view.view, fps: realFps, stature: height, k: skel.px_per_m, ev,
-    bone_lengths: skel.bone_lengths, fps_unique: fpsUnique, oblique, frame_h: frameH, not_delivery: !looksLikeDelivery };
+    bone_lengths: skel.bone_lengths, fps_unique: fpsUnique, oblique, frame_h: frameH, not_delivery: !looksLikeDelivery, gappy };
   const mres = compute(ctx);
   const coaching = coach(mres.metrics, oblique ? "oblique" : view.view, rep >= 0.4 ? fpsUnique : realFps);
   // a real delivery's arm turns at >~700°/s; much slower suggests a slowed-down (replay) clip
@@ -959,6 +964,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
   }
   // the whole body in the picture: feet around landing and release, the bowling hand at release
   if (feetOutOfFrame(kpS, kc, ev.ffc, ev.br, realFps, frameH)) coaching.capture_tips.unshift(FEET_OUT_TIP);
+  if (gappy) coaching.capture_tips.unshift(GAP_TIP);
   // Not a delivery at all? A bowler's hand goes well above the shoulder at release and the feet are a stride apart
   // just before it. When neither is so (the hand never a fifth of the body's height above the shoulder, the feet
   // never more than 0.15 of it apart), the clip is someone standing or walking: a fielder, an umpire, a bowler
@@ -983,7 +989,11 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
     bowling_arm: { arm, confidence: round(armConf, 2), votes, source: opts.bowling_arm !== "auto" ? "user" : "auto", labels_swapped: labelsSwapped },
     view, world: worldFrameDict(wf), events: eventsAsDict(ev, f0, tsAll), events_edited: edited,
     metrics: mres.metrics, series: mres.series, coaching,
-    frames: { start: f0, end: f1, times: frames.map((f) => round(tsAll[f], 4)) },
+    // (wide: the video's own frame times from 0.8 s before these frames to 1.5 s after them. The ball is in the air
+    // mostly after the analysed frames, and a phone that drops frames has longer steps there: lib/tracker.ts times
+    // the ball by these, not by counting frames at the nominal rate.)
+    frames: { start: f0, end: f1, times: frames.map((f) => round(tsAll[f], 4)),
+      wide: ((w0: number) => ({ start: w0, times: tsAll.slice(w0, Math.min(tsAll.length, f1 + Math.ceil(1.5 * realFps))).map((t) => round(t, 4)) }))(Math.max(0, f0 - Math.ceil(0.8 * realFps))) },
     keypoints2d: { names: COCO_NAMES, xy: kpS.map((fr) => fr.map((p) => [round(p[0] * ds, 1), round(p[1] * ds, 1)])),
       conf: kc.map((fr) => fr.map((c) => round(c, 2))) },
     // for measuring on the pitch (lib/onpitch.ts): the feet's own points and how the camera moved, frame to frame

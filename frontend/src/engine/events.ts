@@ -20,10 +20,12 @@ import { L_SH, L_WR, PELVIS, R_HIP, L_HIP, R_SH, R_WR } from "./types";
 import type { Arm, EventKey, Events, Side, ViewInfo } from "./types";
 import { round } from "./util";
 
+/** Leave out a foot landing or follow-through that typical timing puts outside the clip (see detectEvents). */
+export const CLAMPED = { drop: true };
 export const BFC_FFC_MS: [number, number] = [197.0, 59.0];
 export const FFC_BR_MS: [number, number] = [126.0, 37.0];
 /** How long before the back foot stops moving it first touches the ground (seconds); see detectEvents. */
-export let BFC_TOUCH_LEAD_S = 0.055;
+export let BFC_TOUCH_LEAD_S = 0.07;
 /** (for the accuracy loop's experiments) */
 export function setBfcTouchLead(s: number): void { BFC_TOUCH_LEAD_S = s; }
 
@@ -165,8 +167,11 @@ export function upswings(lift: Arr1, lo: number, hi: number, fps: number): [numb
   // (where the wrist tops out is what has to be between the two frames: a rise that began before `lo` and tops out
   // after it is as much in the window as any. A phone clip's first scan put its window two frames after the top of
   // the bowling arm's swing, and with the rise's start asked for inside it the delivery itself was thrown away.)
-  for (let tl = Math.max(1, lo - riseWin); tl < Math.min(T - 1, hi); tl++) {
-    if (lift[tl] > -0.15 || lift[tl] > lift[tl - 1] || lift[tl] > lift[tl + 1]) continue;
+  // (and a clip that starts with the arm already down has its low on frame 0, with no frame before it to compare:
+  // clips cut 0.15 s before the release lost the delivery's rise and gave the release 31 ms out and the wrong arm on
+  // 2 of 19; with frame 0 allowed, 4.6 ms and none)
+  for (let tl = Math.max(0, lo - riseWin); tl < Math.min(T - 1, hi); tl++) {
+    if (lift[tl] > -0.15 || (tl > 0 && lift[tl] > lift[tl - 1]) || lift[tl] > lift[tl + 1]) continue;
     let th = tl;
     for (let t = tl + 1; t < Math.min(T, tl + riseWin + 1); t++) if (lift[t] > lift[th]) th = t;
     if (lift[th] < 0.3) continue;
@@ -428,7 +433,7 @@ export function detectEvents(kp: Arr3, kc: Arr2, kpStab: Arr3, P: Arr3, side: Si
   const w2 = armSpeed2d(kp, side.c_sh, side.c_wr, fps);
   let [lo, hi] = sweepWindow;
   const anchor = Math.trunc(npClip(sweepPeak === null ? Math.floor((lo + hi) / 2) : sweepPeak, 0, T - 1));
-  lo = Math.max(1, lo - Math.trunc(0.2 * fps));
+  lo = Math.max(0, lo - Math.trunc(0.2 * fps));
   hi = Math.min(T - 1, hi + Math.trunc(0.15 * fps));
   // Candidate releases: a rise of the wrist from below the shoulder (arm down/back) to a peak above it, followed by
   // the fall into the follow-through. (A gather where the arms drop from overhead is a fall without a preceding
@@ -616,7 +621,16 @@ export function detectEvents(kp: Arr3, kc: Arr2, kpStab: Arr3, P: Arr3, side: Si
   meth.ft = ftC.length ? "back_foot_recovery_step" : "fixed_offset";
   conf.ft = ftC.length ? 0.6 : 0.3;
   for (const k of Object.keys(fixed) as EventKey[]) { meth[k] = "user"; conf[k] = 1.0; }
-  return { bfc, ffc, uah, br, ft, confidence: conf, method: meth, bfcSettled: fixed.bfc === undefined ? bfcStill : bfc, swing };
+  // A moment placed from typical timing that the clip does not reach is not a placement: it used to be pinned to the
+  // clip's first or last frame and shown as found (a follow-through on the last frame on 21 of 73 stored clips, a
+  // back-foot landing on frame 0 with nothing before it on 5). It is now left out, as a moment that is not in the clip.
+  let ffcOut: number | null = ffc, bfcOut: number | null = bfc, ftOut: number | null = ft;
+  if (CLAMPED.drop) {
+    if (meth.ffc === "timing_prior" && fixed.bfc === undefined && br - Math.trunc(round(FFC_BR_MS[0] / ms)) < 0) { ffcOut = null; delete conf.ffc; delete meth.ffc; }
+    if (meth.bfc === "timing_prior" && (ffcOut === null || ffc - Math.trunc(round(BFC_FFC_MS[0] / ms)) < 0)) { bfcOut = null; delete conf.bfc; delete meth.bfc; }
+    if (meth.ft === "fixed_offset" && br + Math.trunc(0.5 * fps) > T - 1) { ftOut = null; delete conf.ft; delete meth.ft; }
+  }
+  return { bfc: bfcOut, ffc: ffcOut, uah, br, ft: ftOut, confidence: conf, method: meth, bfcSettled: bfcOut === null ? null : fixed.bfc === undefined ? bfcStill : bfc, swing };
 }
 
 /** Anterior direction (horizontal) from the hip line: up x (R_hip - L_hip). */

@@ -6,7 +6,7 @@ import { FrameSource } from "../engine/video";
 import { solveCamera, isCamera, project, cameraEnd, lookDown, worldOf as worldOfMark, PITCH_LEN, POPPING, RETURN_X, STUMP_TOP, STUMP_X, type Camera, type CameraProblem, type Mark, type MarkKind, type End, type Pt } from "../lib/camcal";
 import { snapCorner } from "../lib/snap";
 import { findPitch, pitchFound } from "../lib/autopitch";
-import { poseHints, scan, autoTrack, refit, withDoubt, recordOf, shiftsOf, priorsOf, type Scan, type Sighting, type Upright, type TrackRecord } from "../lib/tracker";
+import { poseHints, scan, autoTrack, refit, withDoubt, recordOf, shiftsOf, priorsOf, releaseHint, type Scan, type Sighting, type Upright, type TrackRecord } from "../lib/tracker";
 import { isTracked, type Tracked, type TrackProblem } from "../lib/balltrack";
 import { applyShift, invertShift, STILL, type Shift } from "../lib/ballfind";
 import { LENGTHS, lengthName, STUMPS_Z, STUMP_H, STUMPS_W, BALL_R } from "../lib/flight";
@@ -154,9 +154,10 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
     const h0 = src ? poseHints(result, src.w) : null;
     // the release measured on the pitch, when this clip has one: where the ball starts is then measured, not assumed
     // (a kept track is read with the hint it was made with, and no other: its figures would not match one that arrived later)
-    const ms = meta.track ? (meta.track.measured ?? null) : (meta.onpitch?.release && meta.onpitch.releaseSigma ? [meta.onpitch.release[2], meta.onpitch.front ? 0.25 : 0.45, meta.onpitch.release[1], meta.onpitch.releaseSigma[1]] : null);
+    const ms = meta.track ? (meta.track.measured ?? null) : releaseHint(meta.onpitch);
     const h = h0 && ms ? { ...h0, measured: { z: ms[0], zSigma: ms[1], height: ms[2], heightSigma: ms[3], frame: ms.length > 4 ? ms[4] : null } } : h0;
-    return h && relFrame !== null && relFrame !== h.releaseFrame ? { ...h, releaseFrame: relFrame, releaseTSigma: relLoose ? 1.5 : undefined, hand: null, ankles: [], releaseHeight: null } : h;
+    // (a release put right by hand is the release: the frame timed on the pitch is not used against it)
+    return h && relFrame !== null && relFrame !== h.releaseFrame ? { ...h, ...(h.measured && !relLoose ? { measured: { ...h.measured, frame: null } } : {}), releaseFrame: relFrame, releaseTSigma: relLoose ? 1.5 : undefined, hand: null, ankles: [], releaseHeight: null } : h;
   }, [result, src, relFrame, relLoose, meta.track?.measured, meta.onpitch?.release]);   // eslint-disable-line react-hooks/exhaustive-deps
   const marks = useMemo(() => pm.map((m) => toWorld(m, nearEnd)), [pm, nearEnd]);
   const cam: Camera | CameraProblem | null = useMemo(() => (src && marks.length >= 4 ? solveCamera(marks, src.w, src.h) : null), [marks, src]);
@@ -772,7 +773,7 @@ function Result({ tr }: { tr: Tracked }) {
         <div><dt>Movement</dt><dd><b>{movement({ swing: tr.swing.value, deviation: tr.deviation?.value ?? null, sure: [swingSure, !!tr.deviation && Math.abs(tr.deviation.value) >= Math.max(0.3, 1.5 * tr.deviation.sigma)] }).name}</b> to a right-hander</dd></div>
         <div><dt>In the air</dt><dd>{swingSure ? <><b>{Math.round(swingCm)} cm</b> of swing to the {tr.swing.value < 0 ? "left" : "right"} as the bowler sees it</> : <>no swing beyond what can be told apart ({plusMinus(tr.swing.value, tr.swing.sigma, 0, 100)} cm)</>}</dd></div>
         {tr.deviation && <div><dt>Off the pitch</dt><dd><b>{Math.abs(tr.deviation.value).toFixed(1)}°</b> {Math.abs(tr.deviation.value) < Math.max(0.3, 1.5 * tr.deviation.sigma) ? "(straight on, within what can be told)" : `to the ${tr.deviation.value < 0 ? "left" : "right"}`} <em>± {tr.deviation.sigma.toFixed(1)}°</em></dd></div>}
-        {st && <div><dt>At the stumps</dt><dd><b>{heightWord(st.height.value)}</b>, {cm(st.height.value)} up <em>± {cm(st.height.sigma)}</em>; {lineWord(off)} to a right-hander; <b>{stumpsText}</b>{st.measured ? "" : " (the bounce was not seen: this is where a usual bounce would take it)"}</dd></div>}
+        {st && <div><dt>At the stumps</dt><dd><b>{heightWord(st.height.value)}</b>, {cm(st.height.value)} up <em>± {cm(st.height.sigma)}</em>; {lineWord(off)} to a right-hander; <b>{stumpsText}</b>{st.measured ? "" : " (the bounce was not seen: this is where a usual bounce would take it, and the ± allows for how much bounces differ)"}</dd></div>}
         {tr.seconds !== null && tr.crease && <div><dt>The batter got</dt><dd><b>{Math.round(tr.seconds * 1000)} ms</b>; the ball arrived at {Math.round(tr.crease.kmh)} km/h</dd></div>}
         <div><dt>How it was measured</dt><dd>{tr.used} sightings of the ball ({tr.afterBounce} after it pitched) sit {tr.rmsPx.toFixed(1)} px from the fitted flight{tr.sun ? `; its shadow in ${tr.sun.used} frames (${tr.sun.rmsPx.toFixed(1)} px), sun ${Math.round(tr.sun.elevation)}° up` : "; no shadow used"}</dd></div>
       </dl>

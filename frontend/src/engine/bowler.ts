@@ -174,6 +174,9 @@ export function scoreTracks(tracks: Map<number, Detection[]>, shot: number, fps:
     // a batter's swing sweeps the arms just as fast, but with both hands on the bat: wrists together through
     // ~all of it (a club batter: 100%; a bowler filmed from behind, arms overlapping in the image: ~75%)
     if (sweep && twoHanded(dets, sweep) > 0.9) score *= 0.3;
+    // a bowler has one arm up at a time. Both wrists above the head through the turn is someone pulling a jumper
+    // off, signalling or appealing (an umpire taking his jumper off read as a 354 degree sweep and was analysed)
+    if (sweep && bothArmsUp(dets, sweep, fps, stride)) score *= SELECT.bothUp;
     out.push({ track: tid, shot, n: dets.length, first: dets[0].frame, last: dets[dets.length - 1].frame,
       median_height: medH, sweep, overhead_frames: over, score, legs_visibility: legs });
   }
@@ -206,6 +209,27 @@ export function twoHanded(dets: Detection[], sweep: ArmSweep): number {
   return n >= 3 ? together / n : 0.0;
 }
 
+/** Frames of the arm sweep with both wrists above the head, and with exactly one (as `overhead` reads "above"). */
+export function armsUp(dets: Detection[], sweep: ArmSweep): [number, number] {
+  let both = 0, one = 0;
+  for (const d of dets) {
+    if (d.frame < sweep.start_frame || d.frame > sweep.end_frame) continue;
+    const h = Math.max(d.box[3] - d.box[1], 1.0);
+    const headY = d.kcs[NOSE] > 0.3 ? d.kps[NOSE][1] : d.box[1] + 0.08 * h;
+    const l = d.kcs[L_WR] > 0.3 && d.kps[L_WR][1] < headY - 0.05 * h, r = d.kcs[R_WR] > 0.3 && d.kps[R_WR][1] < headY - 0.05 * h;
+    if (l && r) both++; else if (l || r) one++;
+  }
+  return [both, one];
+}
+
+/** Both wrists above the head for a tenth of a second of the sweep (two scanned frames at least), and for at least
+ * as long as one wrist alone was. A bowler's front arm is on its way down as the bowling arm comes over, so the two
+ * are overhead together for a frame or two at most, against many frames with one. */
+export function bothArmsUp(dets: Detection[], sweep: ArmSweep, fps: number, stride = 1): boolean {
+  const [both, one] = armsUp(dets, sweep);
+  return both >= Math.max(2, pyRound((0.1 * fps) / stride)) && both >= one;
+}
+
 export function isDelivery(ts: TrackScore): boolean {
   const s = ts.sweep;
   return !!(s && s.sweep_deg >= 200 && s.peak_speed >= 450);
@@ -224,8 +248,9 @@ export function bowlerFirst(list: TrackScore[], stride: number, fps: number): Tr
   return earlier ? [earlier, ...list.filter((d) => d !== earlier)] : list;
 }
 
-/** (switch for the accuracy loop) */
-export const SELECT = { near: true };
+/** (switches for the accuracy loop) `bothUp`: what a track's score is multiplied by when both its arms were up through
+ * the sweep (1 = rule off). `offer`: people just short of a delivery are offered as further candidates. */
+export const SELECT = { near: true, bothUp: 0.3, offer: false };
 
 /** The deliveries, best first, with the bowler brought to the front by `bowlerFirst`. `scores` is everyone.
  * The rule can also bring forward a bowler whose own sweep fell just short of a delivery's 200 degrees: on a heavily
@@ -233,7 +258,22 @@ export const SELECT = { near: true };
  * deliveries at all and the batter's shot was analysed. 150 degrees at a delivery's speed is enough here, since
  * everything else the rule asks of the earlier person still has to hold. */
 export function bowlerLead(deliveries: TrackScore[], scores: TrackScore[], stride: number, fps: number): TrackScore[] {
-  const near = scores.filter((s) => !deliveries.includes(s) && !!s.sweep && s.sweep.sweep_deg >= 150 && s.sweep.peak_speed >= 450);
+  const near = scores.filter((s) => !deliveries.includes(s) && nearDelivery(s));
   const lead = SELECT.near ? bowlerFirst([deliveries[0], ...near], stride, fps)[0] : deliveries[0];
   return lead !== deliveries[0] ? [lead, ...deliveries] : bowlerFirst(deliveries, stride, fps);
+}
+
+/** A sweep just short of a delivery's 200 degrees, at a delivery's speed. */
+const nearDelivery = (s: TrackScore): boolean => !!s.sweep && s.sweep.sweep_deg >= 150 && s.sweep.peak_speed >= 450;
+
+/** The candidates offered to the user: the deliveries as ordered, then everyone in `scores` (best first) whose sweep
+ * fell just short of a delivery. The first answer does not change. When the real bowler's sweep was read short (168
+ * and 188 degrees on two club clips where a fielder and an umpire were analysed instead) he was not in the list at
+ * all, so "Other deliveries" could not reach him; now he is one tap away. */
+// (Off: every candidate is shown and counted as a delivery ("This video has 2 deliveries", "Analyse the other 1"),
+// and on 73 stored clips this offered four people who were not bowling against two bowlers it recovered. It needs its
+// own "is this the bowler?" wording before it is switched on.)
+export function offerNear(deliveries: TrackScore[], scores: TrackScore[]): TrackScore[] {
+  if (!SELECT.offer) return deliveries;
+  return [...deliveries, ...scores.filter((s) => !deliveries.includes(s) && nearDelivery(s))];
 }

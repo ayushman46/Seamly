@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { solveCamera, project, worldOf, isCamera, type Camera, type Mark, type MarkId, type Pt } from "../src/lib/camcal";
-import { scan, autoTrack, withDoubt, refit, recordOf, fromRecord, shiftsOf, trackedRead, type FrameGetter, type PoseHints } from "../src/lib/tracker";
+import { scan, autoTrack, withDoubt, refit, recordOf, fromRecord, shiftsOf, trackedRead, poseHints, scanFrames, type FrameGetter, type PoseHints } from "../src/lib/tracker";
 import { grayOf, motion, blobs, STILL } from "../src/lib/ballfind";
 import { isTracked } from "../src/lib/balltrack";
 import { fly, ballAt, aimAt, BALL_R } from "../src/lib/flight";
@@ -186,5 +186,53 @@ describe("ball tracking, end to end, on a rendered delivery", () => {
   it("a kept record needs an analysis with a release to come back", () => {
     const r = { events: { br: null } } as unknown as AnalysisResult;
     expect(fromRecord({ v: 1, w: W, h: H, markFrame: 0, marks: [], upright: null, sightings: [], shifts: [], kmh: 100, kmhSigma: 1, length: null, line: null, swing: 0, deviation: null, height: null, hitting: null, rmsPx: 0 }, r)).toBeNull();
+  });
+});
+
+describe("the tracker's clock", () => {
+  // an analysis with just what poseHints reads: `ts` are the video's own frame times, frames f0..f1-1 were analysed
+  const result = (ts: number[], f0: number, f1: number, br: number, fpsV: number, wide: boolean, slow = 1): AnalysisResult => {
+    const kp = Array.from({ length: 17 }, () => [100, 100]), kc = new Array(17).fill(0.9), r4 = (t: number) => Math.round(t * 1e4) / 1e4;
+    return { events: { br: { frame: br }, ffc: null }, video: { width: 1920, height: 1080, fps: fpsV, frame_count: ts.length, shots: [{ start: 0, end: ts.length }] }, display_scale: 1,
+      frames: { start: f0, end: f1, times: ts.slice(f0, f1).map(r4), ...(wide ? { wide: { start: Math.max(0, f0 - 10), times: ts.slice(Math.max(0, f0 - 10), f1 + 40).map(r4) } } : {}) },
+      keypoints2d: { xy: ts.slice(f0, f1).map(() => kp), conf: ts.slice(f0, f1).map(() => kc) },
+      bowling_arm: { arm: "right" }, metrics: [], options: { slowmo_factor: slow }, fps: fpsV, fps_real: fpsV * slow } as unknown as AnalysisResult;
+  };
+  // 30 fps, but the phone dropped frames just after the analysed ones: three steps of four frames' length
+  const uneven: number[] = []; { let t = 0; for (let i = 0; i < 160; i++) { uneven.push(t); t += (i >= 70 && i < 73 ? 4 : 1) / 30; } }
+  const even = Array.from({ length: 160 }, (_, i) => i / 30);
+  it("times a frame after the analysed ones by the video's own clock, when the analysis kept it", () => {
+    const h = poseHints(result(uneven, 30, 70, 60, 30, true), 1920)!;
+    for (const f of [61, 69, 72, 75, 90, 105]) expect(h.time(f) - h.time(60)).toBeCloseTo(uneven[f] - uneven[60], 3);
+    expect(h.time(90) - h.time(60)).toBeCloseTo(1.3, 3);            // 30 frames on, but 1.3 s, not 1.0
+    // a fraction of a frame is timed between its neighbours
+    expect(h.time(71.5)).toBeCloseTo((uneven[71] + uneven[72]) / 2, 3);
+    // past the end of the kept times, and before their start, the count carries on from the last of them: never backwards
+    expect(h.time(115) - h.time(109)).toBeCloseTo(6 / 30, 3);
+    expect(h.time(15) - h.time(20)).toBeCloseTo(-5 / 30, 3);
+    for (let f = 1; f < 150; f++) expect(h.time(f)).toBeGreaterThan(h.time(f - 1));
+  });
+  it("times an analysis saved without the wider clock exactly as before", () => {
+    const r = result(uneven, 30, 70, 60, 30, false), h = poseHints(r, 1920)!;
+    for (const f of [30, 45, 60, 69]) expect(h.time(f)).toBe(r.frames.times[f - 30]);
+    for (const f of [10, 70, 75, 90, 140]) expect(h.time(f)).toBe(r.frames.times[30] + (f - 60) / 30);
+    // and on a clip with even timing the two clocks agree, slow motion undone the same way
+    const a = poseHints(result(even, 30, 70, 60, 30, true, 4), 1920)!, b = poseHints(result(even, 30, 70, 60, 30, false, 4), 1920)!;
+    for (const f of [5, 30, 60, 75, 100, 130]) expect(a.time(f)).toBeCloseTo(b.time(f), 4);
+    expect(a.time(90) - a.time(60)).toBeCloseTo(0.25, 4);
+  });
+  it("sets the scan's reach from the usual step around the release, not the one step after it", () => {
+    const base = poseHints(result(even, 30, 90, 60, 30, true), 1920)!;
+    const want = scanFrames(60, { ...base, time: (f) => even[f] ?? even[even.length - 1] });
+    // 0.7 s before the release to 1.25 s after it, every frame (give or take the frame that rounding decides)
+    expect(Math.abs(want[0] - (60 - 21))).toBeLessThanOrEqual(1); expect(Math.abs(want[want.length - 1] - (60 + 38))).toBeLessThanOrEqual(1);
+    expect(want.length).toBe(want[want.length - 1] - want[0] + 1);
+    for (const mult of [2, 0.4, 0.1]) {
+      // one odd step straight after the release frame (a dropped frame, or a late one)
+      const ts: number[] = []; let t = 0; for (let i = 0; i < 160; i++) { ts.push(t); t += (i === 60 ? mult : 1) / 30; }
+      const got = scanFrames(60, { ...base, time: (f) => ts[f] ?? ts[ts.length - 1] });
+      expect(Math.abs(got[0] - want[0])).toBeLessThanOrEqual(1); expect(Math.abs(got[got.length - 1] - want[want.length - 1])).toBeLessThanOrEqual(1);
+      expect(got.length).toBe(got[got.length - 1] - got[0] + 1);
+    }
   });
 });

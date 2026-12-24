@@ -101,7 +101,10 @@ export interface AnalysisResult {
   metrics: Metric[];
   series: Record<string, number[]>;
   coaching: Coaching;
-  frames: { start: number; end: number; times: number[] };
+  /** times: the video's own time of each analysed frame. wide: the same for a longer stretch (from `wide.start`, about
+   *  0.8 s before the analysed frames to 1.5 s after), for timing the ball after it has left the hand; absent on
+   *  analyses saved before it was stored. */
+  frames: { start: number; end: number; times: number[]; wide?: { start: number; times: number[] } };
   keypoints2d: { names: string[]; xy: [number, number][][]; conf: number[][] };
   /** Per frame: head top, neck, mid-hip, left/right big toe, left/right small toe, left/right heel as [x, y, confidence] (display px, unsmoothed). */
   /** Elbows and wrists (left elbow, right elbow, left wrist, right wrist) per frame, unsmoothed, in display pixels. */

@@ -510,6 +510,9 @@ export interface Chain {
   ordered: boolean | null;   // each link peaks no earlier than the one before it (null when it can't be timed)
 }
 
+/** Whether the replay says if the links peak in order (off: see kineticChain). */
+export const CHAIN = { verdict: false };
+
 /** The kinetic chain: a fast delivery passes speed up the body, the hips turning first, then the shoulders, then the
  * bowling arm swinging, then the hand, each peaking as the one before slows. From the 3D body, in the stride and
  * release (from just before back-foot contact to just after release). */
@@ -540,7 +543,11 @@ export function kineticChain(result: AnalysisResult): Chain {
     top.push(v[i]);
   }
   const timed = fps * (1 - (result.quality?.repeated_frames ?? 0)) >= 90;
-  const ordered = timed ? peak.every((p, i) => i === 0 || p >= peak[i - 1] - 0.5) : null;
+  // The order of the peaks is not judged. Checked against rendered bowlers whose true order is known, every clip
+  // timed finely enough to be given a verdict was called "out of sequence" when it was in sequence: seen from the
+  // side the hip line lies along the camera's line of sight, so its turn is all depth and its peak fell on the start
+  // of the search (300 ms early on 10 of 11). The bars and their peaks are still drawn. (CHAIN.verdict restores it.)
+  const ordered = timed && CHAIN.verdict ? peak.every((p, i) => i === 0 || p >= peak[i - 1] - 0.5) : null;
   return { names: ["Hips", "Trunk", "Arm", "Hand"], speed: raw.map((v, i) => v.map((x) => Math.max(0, Math.min(1, x / Math.max(1e-6, top[i]))))), top, peak, timed, ordered };
 }
 
@@ -648,7 +655,8 @@ export function replayScript(result: AnalysisResult): Script {
   // back-foot contact
   if (bfc > from) segments.push(seg({ kind: "play", dur: slow(from, bfc, 0.2), from, to: bfc, title: fl ? "Jump / gather" : "Gather", shot: cam(-28, 8, 4.6) }));
   const cB = calloutsAt(result, "bfc");
-  segments.push(seg({ kind: "hold", dur: cB.length ? 3.0 : 1.3, from: bfc, to: bfc, title: "Back foot contact", callouts: cB, shot: cam(-22, 7, 4.4, 3) }));
+  // (a landing the clip does not show gets no stop of its own: it used to be shown on the next moment's frame)
+  if (at("bfc") !== null) segments.push(seg({ kind: "hold", dur: cB.length ? 3.0 : 1.3, from: bfc, to: bfc, title: "Back foot contact", callouts: cB, shot: cam(-22, 7, 4.4, 3) }));
   // 4. the back leg through the stride, at its deepest bend
   const dip = backLegDip(result);
   from = bfc;
@@ -663,7 +671,7 @@ export function replayScript(result: AnalysisResult): Script {
   // 5. front-foot contact
   if (ffc > from) segments.push(seg({ kind: "play", dur: slow(from, ffc, 0.16), from, to: ffc, title: "Delivery stride", shot: cam(-2, 7, 4.6) }));
   const cF = calloutsAt(result, "ffc");
-  segments.push(seg({ kind: "hold", dur: cF.length ? 3.2 : 1.3, from: ffc, to: ffc, title: "Front foot contact", callouts: cF, shot: cam(6, 8, 4.5, 3) }));
+  if (at("ffc") !== null) segments.push(seg({ kind: "hold", dur: cF.length ? 3.2 : 1.3, from: ffc, to: ffc, title: "Front foot contact", callouts: cF, shot: cam(6, 8, 4.5, 3) }));
   // 6. release
   if (br > ffc) segments.push(seg({ kind: "play", dur: slow(ffc, br, 0.12), from: ffc, to: br, title: "Release", shot: cam(18, 7, 5.0) }));
   const cR = calloutsAt(result, "br");

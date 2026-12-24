@@ -672,6 +672,10 @@ export interface OnPitchRecord {
   far?: Mark[] | null;                                      // the batter's wicket, when found: for following the ball to that end
   tapPx?: number | null;                                    // how exactly the marks are placed, pixels (default 1.2)
   release: [number, number, number] | null;                 // where the ball left the hand: x, y, z
+  /** When the ball left the hand: a video frame number with a fraction (the top of the hand's arc, timed within the
+   *  frame). Kept so a ball tracked later starts from the same moment as one tracked when the clip first opened.
+   *  Absent on records kept before this was stored: the ball fit then uses the analysis's own release frame, as it did. */
+  releaseFrame?: number | null;
   releaseSigma: [number, number] | null;                    // across, height
   front: [number, number] | null; back: [number, number] | null;   // heels: x, z
   stride: [number, number] | null; stature: [number, number] | null; popping: [number, number] | null; runup: [number, number] | null;
@@ -682,6 +686,7 @@ export function recordOnPitch(o: OnPitch, cam: Camera, markFrame: number, marks:
   return { v: 1, w: cam.w, h: cam.h, markFrame, marks, auto: how?.auto ?? null, tapPx: how?.tapPx ?? null, far: how?.far ?? null,
     release: o.release ? [r3(o.release.p[0]), r3(o.release.p[1]), r3(o.release.p[2])] : null,
     releaseSigma: o.release ? [r3(o.release.across.sigma), r3(o.release.height.sigma)] : null,
+    releaseFrame: o.release?.topFrame != null && Number.isFinite(o.release.topFrame) ? r3(o.release.topFrame) : null,
     front: o.front ? [r3(o.front.heel[0]), r3(o.front.heel[2])] : null, back: o.back ? [r3(o.back.heel[0]), r3(o.back.heel[2])] : null,
     stride: est(o.stride), stature: est(o.stature), popping: o.popping ? est(o.popping.margin) : null, runup: est(o.runup) };
 }
@@ -696,6 +701,7 @@ export function cleanOnPitch(x: unknown): OnPitchRecord | null {
     auto: r.auto === "creases" || r.auto === "near creases" || r.auto === "stumps+creases" || r.auto === "stumps" ? r.auto : null,
     far: Array.isArray(r.far) && r.far.length <= 8 && r.far.every((m) => m.end === "batter" && typeof m.kind === "string" && !!arr(m.px, 2)) ? r.far.map((m) => ({ end: m.end, kind: m.kind, px: [m.px[0], m.px[1]] as Pt })) : null, tapPx: num(r.tapPx) && (r.tapPx as number) > 0 && (r.tapPx as number) < 50 ? r.tapPx : null,
     release: arr(r.release, 3) as [number, number, number] | null, releaseSigma: arr(r.releaseSigma, 2) as [number, number] | null,
+    releaseFrame: num(r.releaseFrame) && (r.releaseFrame as number) >= 0 ? (r.releaseFrame as number) : null,
     front: arr(r.front, 2) as [number, number] | null, back: arr(r.back, 2) as [number, number] | null, stride: arr(r.stride, 2) as [number, number] | null,
     stature: arr(r.stature, 2) as [number, number] | null, popping: arr(r.popping, 2) as [number, number] | null, runup: arr(r.runup, 2) as [number, number] | null };
 }

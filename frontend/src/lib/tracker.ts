@@ -15,9 +15,10 @@
 import type { AnalysisResult } from "../types";
 import { grayOf, motion, blobs, linkChains, findShadows, chain, invertShift, applyShift, STILL, type Shift, type Blob, type Gray, type Seen } from "./ballfind";
 import { project, onPlaneY, solveCameraPoints, worldOf, isCamera, type Camera, type Pt, type Mark } from "./camcal";
-import { fitBall, pickBall, isTracked, trackedAt, reproject, withCameraDoubt, type Tracked, type TrackProblem, type TrackPriors, type BallObs } from "./balltrack";
+import { fitBall, pickBall, isTracked, trackedAt, reproject, withCameraDoubt, withBounceDoubt, type Tracked, type TrackProblem, type TrackPriors, type BallObs } from "./balltrack";
 import { readDelivery, CREASE_Z, REACTION_S, type Read, type FlightPath } from "./flight";
 import type { V3 } from "./biomech";
+import type { OnPitchRecord } from "./onpitch";
 
 export interface FrameGetter {
   w: number; h: number;
@@ -91,9 +92,33 @@ export function poseHints(r: AnalysisResult, w: number): PoseHints | null {
   return {
     body, bodyGap,
     releaseFrame: br, hand, ankles, releaseHeight,
-    time: (f) => { const i = f - r.frames.start; return (r.frames.times[i] ?? t0 + (f - br) / fpsV) / slow; },
+    // The clock. The analysed frames carry the video's own times, but the ball is in the air mostly after them, and
+    // there a time made up by counting frames at the nominal rate is wrong when the phone dropped frames (two stored
+    // clips read the time since release 17% to 54% short: a speed 20% to 116% fast). So the video's own times over
+    // the wider stretch are used when the analysis kept them, and past their ends the count carries on from the last
+    // of them. An analysis saved without them is timed as it always was.
+    time: (f) => {
+      const wd = r.frames.wide, n = wd?.times.length ?? 0;
+      if (wd && n) {
+        const j = f - wd.start, a = Math.floor(j);
+        if (j < 0) return (wd.times[0] + j / fpsV) / slow;
+        if (j >= n - 1) return (wd.times[n - 1] + (j - (n - 1)) / fpsV) / slow;
+        return (wd.times[a] + (wd.times[a + 1] - wd.times[a]) * (j - a)) / slow;
+      }
+      const i = f - r.frames.start; return (r.frames.times[i] ?? t0 + (f - br) / fpsV) / slow;
+    },
     fps: r.fps_real || fpsV * slow, first: shot.start, last: shot.end - 1,
   };
+}
+
+/**
+ * The release a kept on-pitch record gives the ball fit: [z, its doubt, height, its doubt, (the timed frame)]. The
+ * frame is there on records that kept it; without it the fit times the release from the analysis's own release frame,
+ * and the same clip gave a different speed depending on which button made the track.
+ */
+export function releaseHint(op: OnPitchRecord | null | undefined): number[] | null {
+  if (!op?.release || !op.releaseSigma) return null;
+  return [op.release[2], op.front ? 0.25 : 0.45, op.release[1], op.releaseSigma[1], ...(op.releaseFrame != null ? [op.releaseFrame] : [])];
 }
 
 export interface Cand { px: Pt; raw: Pt; blob: Blob }
@@ -116,7 +141,13 @@ function pxPerMetre(cam: Camera, p: V3): number {
  * the ball is looked for on its own) until the ball has had time to reach the far end.
  */
 export function scanFrames(markFrame: number, h: PoseHints): number[] {
-  const perSec = 1 / Math.max(1e-6, h.time(h.releaseFrame + 1) - h.time(h.releaseFrame));   // video frames per real second
+  // video frames per real second: from the usual step over the eight frames either side of the release, not the one
+  // step after it (one dropped frame there halved the scan's reach, and a slow ball's flight ran off its end; one
+  // late frame stretched it to three seconds)
+  const steps: number[] = [];
+  for (let f = Math.max(h.first, h.releaseFrame - 8); f < Math.min(h.last, h.releaseFrame + 8); f++) steps.push(h.time(f + 1) - h.time(f));
+  steps.sort((p, q) => p - q);
+  const perSec = 1 / Math.max(1e-6, steps.length ? steps[steps.length >> 1] : 1 / h.fps);
   const stride = Math.max(1, Math.round(perSec / 100));
   const want = Math.min(h.last, h.releaseFrame + Math.ceil(1.25 * perSec));
   const a = Math.max(h.first, Math.min(markFrame, h.releaseFrame - Math.ceil(0.7 * perSec))), b = Math.min(h.last, Math.max(markFrame, want));
@@ -345,7 +376,8 @@ export function withDoubt(tracked: Tracked, cam: Camera, marks: Mark[], sighting
     const c = solveCameraPoints(marks.map((m) => ({ world: worldOf(m), px: [m.px[0] + sd * gauss(), m.px[1] + sd * gauss()] as Pt })), cam.w, cam.h, cam);
     if (isCamera(c)) alt.push(refit(c, sightings, shifts, h, upright));
   }
-  const out = withCameraDoubt(tracked, alt);
+  // (and, last, the doubt of a bounce nobody saw, and the call at the stumps made with every doubt in)
+  const out = withBounceDoubt(withCameraDoubt(tracked, alt));
   // The moment of release is known to about half a frame at 25 to 30 frames a second (a little better above), and the
   // speed out of the hand cannot be surer than that moment is against the time the ball was followed for. A fast
   // ball at 25 fps is in the air a quarter of a second before it pitches: half a frame is 7% of that. (A real

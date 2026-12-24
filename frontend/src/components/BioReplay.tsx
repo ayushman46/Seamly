@@ -524,7 +524,7 @@ export default function BioReplay({ id, result, name, others = [], onClose }: {
       if (tf >= Math.max(...chain.peak)) {
         ctx.font = semi(11.5, 500);
         ctx.fillStyle = chain.ordered === null ? "rgba(226,232,240,0.6)" : chain.ordered ? "#86efac" : "#fcd34d";
-        ctx.fillText(chain.ordered === null ? "slow motion needed to time the order" : chain.ordered ? "hips to hand, in sequence" : "out of sequence", x0, y0 + 104 * k);
+        ctx.fillText(chain.ordered === null ? (chain.timed ? "when each link is fastest (order not judged from one camera)" : "slow motion needed to time the peaks") : chain.ordered ? "hips to hand, in sequence" : "out of sequence", x0, y0 + 104 * k);
       }
       ctx.restore();
     };

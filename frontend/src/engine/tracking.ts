@@ -322,6 +322,9 @@ export function dedupe(fd: FrameDets): FrameDets {
     kcs: keep.map((i) => fd.kcs[i]), appearance: keep.map((i) => fd.appearance[i]), motion: fd.motion };
 }
 
+/** A track and a detection are the same person only when their pair costs less than this. */
+const NO_MATCH = 2.6;
+
 interface Track {
   tid: number; box: number[]; vel: number[]; app: number[]; kp: number[][]; kc: number[]; missed: number; hits: number;
 }
@@ -372,13 +375,20 @@ export function track(frames: FrameDets[], fps: number): Detection[] {
           let c = (1 - iou[i][j]) + 0.8 * Math.min(cdist, 2) + 1.2 * appD + 0.8 * Math.min(poseD, 1) + 0.5 * Math.min(sizeRatio, 1);
           let gate = iou[i][j] > 0.05 || cdist < 0.6 + 0.15 * Math.min(t.missed, 6);
           gate = gate && sizeRatio < 0.7;
-          if (!gate) c = 1e6;
+          // A pair that is not allowed costs what "no match" costs, and no more. The assignment minimises the total,
+          // so a huge cost here made it avoid one forbidden pair at any price: it swapped two good pairs for two bad
+          // ones, both were then refused below, and a track that had its own person right there ended (a bowler was
+          // lost a sixth of a second after release). At the no-match cost a forbidden pair is still never accepted.
+          // (and an allowed pair never costs more than that either: it is refused below all the same, and left dearer
+          // than a forbidden pair it made the assignment take the forbidden pair's side, handing one person's track
+          // to someone standing next to them)
+          c = gate ? Math.min(c, NO_MATCH) : NO_MATCH;
           row.push(c);
         }
         cost.push(row);
       }
       const [r, c] = linearSumAssignment(cost);
-      for (let k = 0; k < r.length; k++) if (cost[r[k]][c[k]] < 2.6) matches.push([r[k], c[k]]);
+      for (let k = 0; k < r.length; k++) if (cost[r[k]][c[k]] < NO_MATCH) matches.push([r[k], c[k]]);
     }
     const matchedT = new Set(matches.map((m) => m[0])), matchedD = new Set(matches.map((m) => m[1]));
     for (const [i, j] of matches) {
@@ -418,4 +428,62 @@ export function detectionsByTrack(dets: Detection[]): Map<number, Detection[]> {
   }
   for (const v of m.values()) v.sort((a, b) => a.frame - b.frame);
   return m;
+}
+
+// ---------------- pose crop ----------------
+// (Kept here, with the other box arithmetic, and not in detector.ts: that module loads the neural-network runtime,
+// which the unit tests cannot.)
+/** Width over height of the pose model's input (288 x 384). */
+export const CROP_ASPECT = 0.75;
+
+/** The pose crop of a person box, as [left, top, width, height] in source pixels: the box grown by `pad` about its
+ *  centre and widened or heightened to 3:4, as RTMPose was trained. It may reach outside the picture. */
+export function cropRect(box: number[], pad = 1.25): number[] {
+  const cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
+  let bw = Math.max(16, (box[2] - box[0]) * pad), bh = Math.max(16, (box[3] - box[1]) * pad);
+  if (bw > bh * CROP_ASPECT) bh = bw / CROP_ASPECT; else bw = bh * CROP_ASPECT;
+  return [cx - bw / 2, cy - bh / 2, bw, bh];
+}
+
+/**
+ * A second look at a raised hand the crop cut off. The crop reaches an eighth of the box's height above the box, and
+ * at release the people model's box often stops at the forearm: the hand, sometimes the wrist, is above the crop. The
+ * pose model can only answer inside its crop, so it pins the wrist to the crop's top edge (14 cm below the real wrist
+ * on one club bowler's frame after release). When an elbow or wrist comes out within `edge` of a side of the crop and
+ * the picture goes on beyond that side, the crop is grown by `grow` of its size towards that side and the model looks
+ * once more. The second answer is kept only where it is no less sure of that arm's wrist (`keepSecondLook`).
+ */
+export const CROP2 = { on: true, edge: 0.06, grow: 0.30 };
+
+const ARM_JOINTS = [7, 8, 9, 10];   // elbows and wrists
+
+/** The crop for the second look ([left, top, width, height], 3:4 again) and the joints that asked for it; null when
+ *  no elbow or wrist lies at a side of `rect` that is still inside the w x h picture. `kps` in source pixels. */
+export function grownCrop(kps: number[][], rect: number[], w: number, h: number): { rect: number[]; joints: number[] } | null {
+  const [x0, y0, cw, ch] = rect, x1 = x0 + cw, y1 = y0 + ch;
+  let l = 0, t = 0, r = 0, b = 0;
+  const joints: number[] = [];
+  for (const j of ARM_JOINTS) {
+    const [x, y] = kps[j];
+    const hl = (x - x0) / cw < CROP2.edge && x0 > 0, hr = (x1 - x) / cw < CROP2.edge && x1 < w;
+    const ht = (y - y0) / ch < CROP2.edge && y0 > 0, hb = (y1 - y) / ch < CROP2.edge && y1 < h;
+    if (hl) l = 1;
+    if (hr) r = 1;
+    if (ht) t = 1;
+    if (hb) b = 1;
+    if (hl || hr || ht || hb) joints.push(j);
+  }
+  if (!joints.length) return null;
+  const gx0 = x0 - l * CROP2.grow * cw, gy0 = y0 - t * CROP2.grow * ch, gx1 = x1 + r * CROP2.grow * cw, gy1 = y1 + b * CROP2.grow * ch;
+  const cx = (gx0 + gx1) / 2, cy = (gy0 + gy1) / 2;
+  let bw = gx1 - gx0, bh = gy1 - gy0;
+  if (bw > bh * CROP_ASPECT) bh = bw / CROP_ASPECT; else bw = bh * CROP_ASPECT;
+  return { rect: [cx - bw / 2, cy - bh / 2, bw, bh], joints };
+}
+
+/** Whether the second look's answer replaces the first: only if, for each arm that had a joint at the crop's edge,
+ *  the wrist's confidence did not fall. (A wider crop can take in a second player; where a spinner overlapped the
+ *  non-striker the wrist's confidence fell from 0.82 to 0.57 and the first answer was the better one.) */
+export function keepSecondLook(first: number[], second: number[], joints: number[]): boolean {
+  return joints.length > 0 && joints.every((j) => { const wr = j <= 8 ? j + 2 : j; return second[wr] >= first[wr]; });
 }

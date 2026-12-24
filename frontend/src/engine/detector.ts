@@ -11,6 +11,7 @@
 import * as ort from "onnxruntime-web/webgpu";
 import { COCO_FLIP } from "./types";
 import { setBackend } from "./common";
+import { CROP2, cropRect, grownCrop, keepSecondLook } from "./tracking";
 
 import { ORT_WASM_PATHS } from "./ortPaths";
 import { MODEL_CACHE } from "../lib/modelCache";
@@ -283,6 +284,10 @@ export function iou(a: number[], b: number[]): number {
   return ua > 0 ? inter / ua : 0;
 }
 
+// The crop's geometry (`cropRect`) and the second look's rules (`CROP2`, `grownCrop`, `keepSecondLook`) are in
+// tracking.ts with the other box arithmetic: this module loads the neural-network runtime, which the unit tests cannot.
+export { CROP2, cropRect, grownCrop, keepSecondLook };
+
 export class PoseModels {
   private constructor(private scan: ort.InferenceSession, private refine: ort.InferenceSession,
     private scanCanvas: OffscreenCanvas | HTMLCanvasElement, private cropCanvas: OffscreenCanvas | HTMLCanvasElement) {}
@@ -340,11 +345,30 @@ export class PoseModels {
    */
   async refineCrop(src: CanvasImageSource, w: number, h: number, box: number[], frame: number, pad = 1.25,
     flipTTA = true): Promise<RefinedPose | null> {
+    return this.refineRect(src, w, h, box, frame, cropRect(box, pad), flipTTA);
+  }
+
+  /** `refineCrop`, with a second look on a grown crop when an elbow or wrist came out at the crop's edge (CROP2). */
+  async refineCropEdge(src: CanvasImageSource, w: number, h: number, box: number[], frame: number): Promise<RefinedPose | null> {
+    const rect = cropRect(box);
+    const first = await this.refineRect(src, w, h, box, frame, rect, true);
+    const grown = first && CROP2.on ? grownCrop(first.kps, rect, w, h) : null;
+    if (!first || !grown) return first;
+    const second = await this.refineRect(src, w, h, box, frame, grown.rect, true);
+    const keep = !!second && keepSecondLook(first.kcs, second.kcs, grown.joints);
+    // For checking offline where the second look fires and what it changes: a test page can set
+    // window.__seamlyCrop2 to receive both answers. Nothing sets it in the app.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ((globalThis as any).__seamlyCrop2 as ((x: unknown) => void) | undefined)?.({ frame, box, rect, grown: grown.rect, joints: grown.joints, keep,
+      first: { kps: first.kps, kcs: first.kcs }, second: second ? { kps: second.kps, kcs: second.kcs } : null });
+    return keep ? second : first;
+  }
+
+  /** The pose model on `rect` ([left, top, width, height], 3:4) of the picture; what lies outside the picture is black. */
+  private async refineRect(src: CanvasImageSource, w: number, h: number, box: number[], frame: number, rect: number[],
+    flipTTA: boolean): Promise<RefinedPose | null> {
     const CW = PoseModels.CROP_W, CH = PoseModels.CROP_H;
-    const cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
-    let bw = Math.max(16, (box[2] - box[0]) * pad), bh = Math.max(16, (box[3] - box[1]) * pad);
-    if (bw > bh * (CW / CH)) bh = bw / (CW / CH); else bw = bh * (CW / CH);
-    const s = CW / bw, sx0 = cx - bw / 2, sy0 = cy - bh / 2;
+    const [sx0, sy0, bw, bh] = rect, s = CW / bw;
     const ctx = this.cropCanvas.getContext("2d", { willReadFrequently: true }) as Ctx2D;
     ctx.fillStyle = "rgb(0,0,0)";
     ctx.fillRect(0, 0, CW, CH);

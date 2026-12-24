@@ -223,7 +223,9 @@ describe("the kinetic chain", () => {
   it("judges the order only on slow-motion footage", () => {
     const fast = kineticChain({ ...club, fps: 120, fps_real: 120 } as AnalysisResult);
     expect(fast.timed).toBe(true);
-    expect(typeof fast.ordered).toBe("boolean");
+    // the order of the peaks is not judged from one camera (it was wrong on every rendered clip where truth is known)
+    expect(fast.ordered).toBeNull();
+    expect(fast.timed).toBe(true);
   });
 });
 

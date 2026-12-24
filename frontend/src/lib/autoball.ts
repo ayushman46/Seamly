@@ -88,7 +88,7 @@ export async function trackUnaided(id: string, list: AnalysisMeta[], onProgress?
     let marks: Mark[], cam: Camera | CameraProblem, markFrame = plain.releaseFrame;
     // the release as measured on the pitch: [z, its doubt, height, its doubt, (the frame)]
     const op = meta.onpitch;
-    let ms: number[] | null = op?.release && op.releaseSigma ? [op.release[2], op.front ? 0.25 : 0.45, op.release[1], op.releaseSigma[1]] : null;
+    let ms: number[] | null = T.releaseHint(op);
     if (from) {
       marks = marksFor(from, w); cam = solveCamera(marks, w, h);
       // (the marks must sit as well on their camera as a pitch restored in the tracker has to)
