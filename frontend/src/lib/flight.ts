@@ -213,7 +213,8 @@ export interface Release {
 }
 
 /** Where the ball leaves the hand: the 3D skeleton's bowling hand at the release frame (13 cm beyond the wrist, along
- * the forearm). The skeleton's hand is put at the release height measured on the video when the clip measured one.
+ * the forearm). Side-on the skeleton's hand is put at the release height measured on the video when the clip measured one;
+ * from behind or in front that reading is no surer than the 3D body, so the hand is where the 3D body has it.
  * How wide of the stumps the bowler is isn't measured: the scene stands them 0.62 m from middle stump. */
 export function releaseOf(result: AnalysisResult): Release | null {
   if (!result.events.br || !result.skeleton3d?.joints?.length) return null;
@@ -223,7 +224,7 @@ export function releaseOf(result: AnalysisResult): Release | null {
   const from: V3 = [w[0] + ((w[0] - e[0]) / d) * 0.13, w[1] + ((w[1] - e[1]) / d) * 0.13, w[2] + ((w[2] - e[2]) / d) * 0.13];
   if (!from.every(Number.isFinite) || from[1] < 0.8) return null;   // an arm below the waist isn't a release
   const rh = result.metrics?.find((q) => q.key === "release_height_pct");
-  return { from, frame, heightMeasured: !!rh && rh.value !== null && rh.reliability === "measured" && rh.rating !== "unrated" };
+  return { from, frame, heightMeasured: result.view.view === "side_on" && !!rh && rh.value !== null && rh.reliability === "measured" && rh.rating !== "unrated" };
 }
 
 /** What the clip itself says about the ball: the pace, when it was measured (lib/pace.ts), and the length, when the

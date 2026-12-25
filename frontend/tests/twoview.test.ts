@@ -75,7 +75,7 @@ describe("each number from the camera that sees it", () => {
     metric("back_knee_bfc", 150, "watch", SIDE),
   ]);
   const rear = clip("behind", 120, BALL, [
-    metric("front_knee_br", 120, "unrated", SIDE), metric("trunk_lateral_br", 50, "watch", REAR),
+    metric("front_knee_br", 120, "unrated", SIDE), metric("trunk_lateral_br", 52, "watch", REAR),
     metric("release_height_pct", 104, "watch", SQUARE, { confidence: 0.75 }), metric("ffc_to_br_ms", 108, "good", null),
     metric("hip_shoulder_sep_bfc", 12, "good", REAR),
   ]);
@@ -85,7 +85,7 @@ describe("each number from the camera that sees it", () => {
     expect(by.front_knee_br.from).toBe("side");
     expect(by.front_knee_br.other).toBeNull();
     expect(by.trunk_lateral_br.from).toBe("rear");
-    expect(by.trunk_lateral_br.metric.value).toBe(50);
+    expect(by.trunk_lateral_br.metric.value).toBe(52);
     // both cameras measure release height and agree: weighted by each camera's measured error (7.4 side-on, 5.4 behind)
     expect(by.release_height_pct.from).toBe("both");
     const ws = 1 / 7.4 ** 2, wr = 1 / 5.4 ** 2;
@@ -272,5 +272,21 @@ describe("QA fixes", () => {
   it("says which camera didn't see a foot land", () => {
     const s = sameBall(clip("side_on", 60, BALL, [], { methods: { bfc: "timing_prior" } }), clip("behind", 60, BALL, [], { methods: { ffc: "timing_prior" } }));
     expect(s.unseen).toEqual({ side: ["bfc"], rear: ["ffc"] });
+  });
+});
+
+describe("a clip whose bowling arm is still a question", () => {
+  const SQUARE = ["side_on", "behind"];
+  const mk = (view: string, conf: number, ms: Metric[]) => { const c = clip(view, 60, BALL, ms) as unknown as Record<string, unknown>;
+    return { ...c, bowling_arm: { arm: "right", confidence: conf, source: "auto" }, coaching: { score: 90, grade: "Excellent", priorities: [], strengths: [] } } as unknown as AnalysisResult; };
+  const S = [metric("front_knee_br", 175, "good", ["side_on"]), metric("trunk_forward_br", 45, "good", ["side_on"]), metric("back_knee_bfc", 160, "good", ["side_on"]), metric("release_height_pct", 115, "good", SQUARE, { unit: "% height" })];
+  const R = [metric("trunk_lateral_br", 30, "good", ["behind"]), metric("release_height_pct", 114, "good", SQUARE, { unit: "% height" })];
+  it("gives the pair no score and none of that clip's readings, and says which clip to settle", () => {
+    const sure = twoView(mk("side_on", 0.9, S), mk("behind", 0.9, R), null);
+    expect(sure.armOpen).toEqual([]); expect(sure.score).not.toBeNull();
+    const tv = twoView(mk("side_on", 0.3, S), mk("behind", 0.9, R), null);
+    expect(tv.armOpen).toEqual(["side"]); expect(tv.score).toBeNull(); expect(tv.grade).toBeNull();
+    expect(tv.rows.map((x) => [x.key, x.from])).toEqual([["release_height_pct", "rear"], ["trunk_lateral_br", "rear"]]);
+    expect(tv.summary.headline).toMatch(/arm bowls has to be confirmed/);
   });
 });

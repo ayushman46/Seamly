@@ -17,6 +17,7 @@ import { grayOf, motion, blobs, linkChains, findShadows, chain, invertShift, app
 import { project, onPlaneY, solveCameraPoints, worldOf, isCamera, type Camera, type Pt, type Mark } from "./camcal";
 import { fitBall, pickBall, isTracked, trackedAt, reproject, withCameraDoubt, withBounceDoubt, type Tracked, type TrackProblem, type TrackPriors, type BallObs } from "./balltrack";
 import { readDelivery, CREASE_Z, REACTION_S, type Read, type FlightPath } from "./flight";
+import { readPitchLength, shortPitch, type PitchLength } from "./autopitch";
 import type { V3 } from "./biomech";
 import type { OnPitchRecord } from "./onpitch";
 
@@ -127,6 +128,7 @@ export interface Scan {
   shifts: Map<number, Shift>;       // each frame laid over the marked frame (its pixels -> the marked frame's)
   cands: Map<number, Cand[]>;       // moving blobs per frame
   still: boolean;                   // the camera did not move
+  length?: PitchLength | null;      // how far apart the stumps are, read off the creases in the marked frame (null: too little paint to say)
 }
 
 /** How many pixels a metre is, at its largest, around a point of the scene. */
@@ -183,10 +185,12 @@ export async function scan(getter: FrameGetter, cam: Camera, markFrame: number, 
   toRef[r] = STILL;
   const startI = 1;
   const raw = new Map<number, Blob[]>(), matched: number[] = [];
+  let length: PitchLength | null = null;
   let prevG: Gray | null = null, prev: Uint8ClampedArray | Uint8Array | null = null, cur: Uint8ClampedArray | Uint8Array | null = null;
   for (let j = 0; j < frames.length; j++) {
     if (cancelled?.()) return null;
     const img = await getter.get(frames[j]), g = grayOf(img, w, hh);
+    if (j === r) length = readPitchLength(img, w, hh, cam);
     if (prevG) {
       const m = motion(prevG, g);
       // a cut to another camera: the picture no longer lines up with the one before it. Stop there.
@@ -218,7 +222,7 @@ export async function scan(getter: FrameGetter, cam: Camera, markFrame: number, 
   }
   const shifts = new Map<number, Shift>();
   frames.forEach((f, i) => shifts.set(f, toRef[i]!));
-  return { frames, shifts, cands, still };
+  return { frames, shifts, cands, still, length };
 }
 
 export interface Upright { frame: number; foot: Pt; tip: Pt }   // something upright and the end of its shadow (that frame's pixels)
@@ -275,8 +279,24 @@ const toObs = (s: Sighting[], shifts: Map<number, Shift>, h: PoseHints): BallObs
   return { t: h.time(o.frame), px: applyShift(m, o.px), shadow: o.shadow ? applyShift(m, o.shadow) : null, sigma: o.auto === false ? 2.5 : 1.5 };
 });
 
-/** Find the ball (and its shadow) on its own. Null when nothing in the frames makes a believable delivery. */
-export function autoTrack(cam: Camera, sc: Scan, h: PoseHints, upright?: Upright | null, debug?: (line: string) => void): { sightings: Sighting[]; tracked: Tracked; hints: PoseHints } | null {
+/**
+ * How late after the release the ball may first be seen and the release still be believed, seconds. In the stored
+ * clips with the right release it is seen at most 80 ms after it.
+ */
+export const FIRST_SEEN_S = 0.11;
+/** Does the ball itself say that the analysis's release frame is wrong? (first seen well after it, or not starting from it at all) */
+export const releaseInDoubt = (first: Sighting | undefined, h: PoseHints, used: PoseHints = h): boolean =>
+  used.releaseFrame !== h.releaseFrame || (!!first && h.time(first.frame) - h.time(h.releaseFrame) > FIRST_SEEN_S);
+
+/**
+ * Find the ball (and its shadow) on its own. Null when nothing in the frames makes a believable delivery.
+ *
+ * Unless someone is there to look at it (`watched`), a flight is also refused when what it was worked out from is in
+ * doubt, because the speed is then wrong with a small range on it: a pitch whose creases are not 22 yards apart, and a
+ * release frame the ball does not bear out.
+ */
+export function autoTrack(cam: Camera, sc: Scan, h: PoseHints, upright?: Upright | null, debug?: (line: string) => void, watched = false): { sightings: Sighting[]; tracked: Tracked; hints: PoseHints } | null {
+  if (!watched && shortPitch(sc.length)) { debug?.(`not looked for: the creases are ${sc.length!.value.toFixed(1)} m apart, not 20.12`); return null; }
   const P = priorsOf(cam, h, sc.shifts, upright);
   const fs = sc.frames.filter((f) => sc.cands.has(f)), times = fs.map((f) => h.time(f));
   if (fs.length < 5) return null;
@@ -355,6 +375,7 @@ export function autoTrack(cam: Camera, sc: Scan, h: PoseHints, upright?: Upright
     if (!isTracked(again)) break;
     kept = good; tr = again;
   }
+  if (!watched && releaseInDoubt(kept[0], h, hints)) { debug?.(`found, but not kept unasked: first seen ${Math.round(1000 * (h.time(kept[0].frame) - h.time(h.releaseFrame)))} ms after the analysis's release`); return null; }
   return { sightings: kept, tracked: isTracked(tr) ? tr : pick.tracked, hints };
 }
 
@@ -414,6 +435,8 @@ export interface TrackRecord {
   rmsPx: number;
   /** Found with no help and kept without anyone looking at it (lib/autoball.ts); cleared when it is saved from the tracker. */
   unchecked?: boolean;
+  /** Checked by the user once, before the arm or the release it was measured from was changed (it is `unchecked` again). */
+  recheck?: boolean;
 }
 export function recordOf(cam: Camera, markFrame: number, marks: Mark[], upright: Upright | null, sightings: Sighting[], shifts: Map<number, Shift>, tr: Tracked, h: PoseHints): TrackRecord {
   const need = new Set<number>([markFrame, h.releaseFrame, ...sightings.map((s) => s.frame), ...(upright ? [upright.frame] : [])]);

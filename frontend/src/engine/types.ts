@@ -60,6 +60,10 @@ export interface Events {
   bfcSettled?: number | null;
   /** how much of a full up-and-over the release was, 0.3 to 1 (null where it could not be judged) */
   swing?: number | null;
+  /** both wrists read on the same spot at the release: one arm read twice, so neither the release nor the arm is sure */
+  oneArm?: boolean;
+  /** The release confidence before `oneArm` lowered it: how clear the arm swing it was found on is. */
+  swingConf?: number;
 }
 
 export interface EventOut { frame: number; time: number; confidence: number; method: string; settled?: number }

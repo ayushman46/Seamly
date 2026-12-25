@@ -6,6 +6,7 @@
  * Umpires, batters and celebrating fielders never produce that pattern, so every track is scored by its best
  * "arm sweep" window rather than by size or track length.
  */
+import { findPick, type DeliveryPick } from "./common";
 import type { Arm } from "./types";
 import { round } from "./util";
 import { degrees, pyMod, radians } from "./events";
@@ -46,6 +47,8 @@ export interface TrackScore {
   overhead_frames: number;
   score: number;
   legs_visibility: number;
+  /** how completely an arm went up and over (`overTop`), 0 to 4 */
+  over_top: number;
 }
 
 export interface TrackScoreDict {
@@ -178,9 +181,71 @@ export function scoreTracks(tracks: Map<number, Detection[]>, shot: number, fps:
     // off, signalling or appealing (an umpire taking his jumper off read as a 354 degree sweep and was analysed)
     if (sweep && bothArmsUp(dets, sweep, fps, stride)) score *= SELECT.bothUp;
     out.push({ track: tid, shot, n: dets.length, first: dets[0].frame, last: dets[dets.length - 1].frame,
-      median_height: medH, sweep, overhead_frames: over, score, legs_visibility: legs });
+      median_height: medH, sweep, overhead_frames: over, score, legs_visibility: legs, over_top: sweep ? overTop(dets, sweep, fps) : 0 });
   }
   return out.sort((p, q) => q.score - p.score);   // stable, like Python's sorted
+}
+
+/** (switches for the accuracy loop) `on`: the rule below in `overTheTop`. `not`: under this the followed person's arm did
+ * not go up and over. `is`: from this on, another person's did. */
+export const OVER = { on: true, not: 2.6, is: 3.1, list: true };
+
+const median = (a: number[]): number => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; };
+
+/** How completely one arm went up and over near the sweep, 0 to 4: a point each for the hand rising 0.6 of the body's
+ * height in the half second up to its highest, falling 0.5 of it in the 0.35 s after, being 0.25 of it above the
+ * shoulder at the top, and passing the top at 3 body heights a second (each in proportion, up to one); less 5 points
+ * per body height that the OTHER hand is higher than just under its own shoulder (both arms up is a jumper coming off,
+ * an appeal, or a bat). Turning alone does not tell a bowler from a batter or a fielder: this does. */
+export function overTop(dets: Detection[], sweep: ArmSweep, fps: number): number {
+  let best = 0;
+  const lo = sweep.start_frame - 0.35 * fps, hi = sweep.end_frame + 0.35 * fps;
+  for (const [sh, wr, osh, owr] of [[L_SH, L_WR, R_SH, R_WR], [R_SH, R_WR, L_SH, L_WR]]) {
+    const L = dets.filter((d) => d.kcs[sh] >= 0.25 && d.kcs[wr] >= 0.25);
+    if (L.length < 4) continue;
+    const up = L.map((d) => d.kps[sh][1] - d.kps[wr][1]);
+    for (let i = 0; i < L.length; i++) {
+      const f = L[i].frame;
+      if (f < lo || f > hi) continue;
+      const near = (s: number) => (d: Detection) => Math.abs(d.frame - f) <= s * fps;
+      const h = median(L.filter(near(0.4)).map((d) => d.box[3] - d.box[1]));
+      if (!(h > 0) || up[i] < 0.12 * h) continue;
+      if (L.some((d, j) => Math.abs(d.frame - f) <= 0.25 * fps && (up[j] > up[i] || (up[j] === up[i] && j < i)))) continue;
+      let before = up[i], after = up[i], speed = 0;
+      for (let j = 0; j < L.length; j++) {
+        const g = L[j].frame;
+        if (g < f && g >= f - 0.5 * fps) before = Math.min(before, up[j]);
+        if (g > f && g <= f + 0.35 * fps) after = Math.min(after, up[j]);
+        if (j && Math.abs(g - f) <= 0.13 * fps && g - L[j - 1].frame <= Math.max(2, 0.1 * fps)) {
+          const a = L[j - 1].kps, b = L[j].kps;
+          speed = Math.max(speed, Math.hypot((b[wr][0] - b[sh][0]) - (a[wr][0] - a[sh][0]), (b[wr][1] - b[sh][1]) - (a[wr][1] - a[sh][1]))
+            / h / ((g - L[j - 1].frame) / fps));
+        }
+      }
+      let other = Infinity;
+      const back = Math.max(1, pyRound(0.08 * fps)), fwd = Math.max(1, pyRound(0.05 * fps));
+      const hb = median(dets.filter(near(0.5)).map((d) => d.box[3] - d.box[1]));
+      for (const d of dets) if (d.frame >= f - back && d.frame <= f + fwd) other = Math.min(other, (d.kps[osh][1] - d.kps[owr][1]) / hb);
+      best = Math.max(best, Math.min((up[i] - before) / h, 0.6) / 0.6 + Math.min((up[i] - after) / h, 0.5) / 0.5
+        + Math.min(up[i] / h, 0.25) / 0.25 + Math.min(speed, 3) / 3 - Math.max(0, other + 0.05) * 5);
+    }
+  }
+  return best;
+}
+
+/** When the arm of the person chosen did not go up and over, and another person's did, that other person is the bowler:
+ * a batter's swing or a fielder's half-raised arm turns as far as a delivery does. Someone whose arm did not go over is
+ * then not offered as another delivery either. */
+export function overTheTop(deliveries: TrackScore[], pool: TrackScore[]): TrackScore[] {
+  if (!OVER.on || !deliveries.length) return deliveries;
+  let out = deliveries;
+  if (out[0].over_top < OVER.not) {
+    const r = pool.filter((s) => s !== out[0] && s.over_top >= OVER.is && s.legs_visibility >= 0.5 && (isDelivery(s) || nearDelivery(s)))
+      .sort((a, b) => b.over_top - a.over_top)[0];
+    if (r) out = [r, ...out.filter((d) => d !== r)];
+  }
+  // (a clip in slow motion whose speed was not set reads low for everyone: then nobody is dropped)
+  return OVER.list && out[0].over_top >= OVER.not ? out.filter((d, i) => i === 0 || d.over_top >= OVER.not) : out;
 }
 
 export function legsVisibility(dets: Detection[], sweep: ArmSweep, fps: number): number {
@@ -265,6 +330,17 @@ export function bowlerLead(deliveries: TrackScore[], scores: TrackScore[], strid
 
 /** A sweep just short of a delivery's 200 degrees, at a delivery's speed. */
 const nearDelivery = (s: TrackScore): boolean => !!s.sweep && s.sweep.sweep_deg >= 150 && s.sweep.peak_speed >= 450;
+
+/** `list` with the delivery the user picked and where it is in it: put at the end when today's rules no longer offer it
+ * (`everyone` is searched then). Null when nobody in the video matches. */
+export function withPick(list: TrackScore[], everyone: TrackScore[], pick: DeliveryPick, fps: number): [TrackScore[], number] | null {
+  const key = (s: TrackScore) => ({ shot: s.shot, track: s.track, peak: s.sweep?.peak_frame ?? null });
+  const at = findPick(list.map(key), pick, fps), own = at >= 0 && list[at].track === pick.track;
+  const far = own ? -1 : findPick(everyone.map(key), pick, fps);
+  // (someone else swinging at the same moment is taken only when the person picked is not to be found)
+  if (far >= 0 && (at < 0 || everyone[far].track === pick.track)) return [[...list, everyone[far]], list.length];
+  return at >= 0 ? [list, at] : null;
+}
 
 /** The candidates offered to the user: the deliveries as ordered, then everyone in `scores` (best first) whose sweep
  * fell just short of a delivery. The first answer does not change. When the real bowler's sweep was read short (168

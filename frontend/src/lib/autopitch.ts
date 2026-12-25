@@ -10,7 +10,7 @@
  * says how much of the pattern was found. No paint, no answer: nets without creases still need marking by hand.
  */
 import { PITCH_LEN, POPPING, RETURN_X, LINE_HALF, project, refineCamera, solveCameraPoints, solveLevelCamera, isCamera, worldOf, type Camera, type Mark, type MarkId, type Pt, type Sight } from "./camcal";
-import { solve } from "./lm";
+import { solve, levenbergMarquardt, invert, jacobian } from "./lm";
 import type { V3 } from "./biomech";
 
 export interface Across { y0: number; m: number; votes: number }   // y = y0 + m (x - w/2), in the picture's own pixels
@@ -622,3 +622,53 @@ function refineLevel(start: Camera, sights: Sight[], w: number, h: number): Came
   }
   return cam;
 }
+
+/** The length read off the paint, metres between the two sets of stumps, with its doubt. */
+export interface PitchLength { value: number; sigma: number }
+/**
+ * How long is this pitch? Every camera here is worked out as if the stumps were 22 yards apart, and a junior pitch
+ * (16 to 21 yards) then reads as a faster ball: 8 to 12% fast on 20 yards, 35 to 46% on 16. The creases at each end
+ * are the same size whatever the length, so with enough paint seen at both ends the camera can be fitted once more
+ * with the length left free. Null when too little paint is seen to say;
+ * from turf or matting alone the doubt comes out metres wide.
+ */
+export function readPitchLength(rgba: Uint8ClampedArray | Uint8Array, w: number, h: number, cam: Camera, reach = 7): PitchLength | null {
+  const sights: { x: number; z: number; far: boolean; px: Pt; n: Pt }[] = [];
+  for (const l of PATTERN) {
+    const far = l.a[1] < -PITCH_LEN / 2;
+    for (let i = 1; i < 36; i++) {
+      const t = i / 36, x = l.a[0] + (l.b[0] - l.a[0]) * t, z = l.a[1] + (l.b[1] - l.a[1]) * t;
+      const p = project(cam, [x, 0, z]), p2 = project(cam, [x + (l.b[0] - l.a[0]) * 0.02, 0, z + (l.b[1] - l.a[1]) * 0.02]);
+      if (!p || !p2) continue;
+      const dx = p2[0] - p[0], dy = p2[1] - p[1], dn = Math.hypot(dx, dy);
+      if (dn < 1e-6) continue;
+      const n: Pt = [-dy / dn, dx / dn], hit = ridgeNear(rgba, w, h, p, n, reach);
+      if (hit) sights.push({ x, z, far, px: hit, n });
+    }
+  }
+  const nFar = sights.filter((s) => s.far).length;
+  if (nFar < 24 || sights.length - nFar < 24) return null;
+  // zoom, a small turn from the camera's own direction, its place, and the length
+  const R0 = cam.R, soft = (r: number) => { const a = Math.abs(r) / 2; return a <= 1 ? r : Math.sign(r) * 2 * Math.sqrt(2 * a - 1); };
+  const resid = (q: number[]) => {
+    const th = Math.hypot(q[1], q[2], q[3]), c = Math.cos(th), s = th < 1e-12 ? 1 : Math.sin(th) / th, k = th < 1e-12 ? 0.5 : (1 - c) / (th * th), [, a, b, d] = q;
+    const T = [c + a * a * k, a * b * k - d * s, a * d * k + b * s, b * a * k + d * s, c + b * b * k, b * d * k - a * s, d * a * k - b * s, d * b * k + a * s, c + d * d * k];
+    const R = [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => T[3 * i] * R0[j] + T[3 * i + 1] * R0[3 + j] + T[3 * i + 2] * R0[6 + j]));
+    const view = { f: Math.exp(q[0]), R, t: [q[4], q[5], q[6]] as V3, w, h };
+    return sights.map((g) => { const p = project(view, [g.x, 0, g.z + (g.far ? PITCH_LEN - q[7] : 0)]); return p ? soft((p[0] - g.px[0]) * g.n[0] + (p[1] - g.px[1]) * g.n[1]) : 1e3; });
+  };
+  const steps = [1e-4, 1e-5, 1e-5, 1e-5, 1e-3, 1e-3, 1e-3, 1e-2], held = steps.slice(0, 7);
+  const usual = levenbergMarquardt((q) => resid([...q, PITCH_LEN]), [Math.log(cam.f), 0, 0, 0, ...cam.t], held, 60);
+  let best = levenbergMarquardt(resid, [...usual.x, PITCH_LEN], steps, 120);
+  for (const L of [18.3, 16.5]) {
+    const g = levenbergMarquardt((q) => resid([...q, L]), usual.x, held, 40), b = levenbergMarquardt(resid, [...g.x, L], steps, 80);
+    if (b.cost < best.cost) best = b;
+  }
+  const J = jacobian(resid, best.x, resid(best.x), steps), C = invert(steps.map((_, a) => steps.map((_, b) => J.reduce((s, row) => s + row[a] * row[b], 0))));
+  if (!C) return null;
+  // (points along one line share their errors: 35 of them are worth about four, so the variance is eight times as large)
+  const v = Math.max(0.09, best.cost / Math.max(1, sights.length - 8)), sigma = Math.sqrt(C[7][7] * v * 8);
+  return Number.isFinite(sigma) && best.x[7] > 5 && best.x[7] < 40 ? { value: best.x[7], sigma } : null;
+}
+/** Is this plainly shorter than 22 yards? (Pitches are laid shorter for juniors, never longer: a longer reading is a poor reading.) */
+export const shortPitch = (l: PitchLength | null | undefined): boolean => !!l && PITCH_LEN - l.value > Math.max(0.8, 2.5 * l.sigma);

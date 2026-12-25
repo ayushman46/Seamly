@@ -15,6 +15,8 @@ export interface Body {
   update(P: V3[], hinges?: V3[]): void;
   /** Colour some limbs (the ones a callout is about), or give them back their bone colour. */
   tint(limbs: Limb[], color: number | null): void;
+  /** Draw one arm see-through (0: gone, 1: solid), the upper arm and the rest: where the camera did not see it. */
+  dim(side: "r" | "l", upper: number, lower: number): void;
   dispose(): void;
 }
 
@@ -278,6 +280,7 @@ export class SimpleBody implements Body {
   }
 
   tint() { /* one material: no highlights on the simple skeleton */ }
+  dim() { /* nor a faint arm */ }
 
   dispose() {
     this.group.traverse((o) => { const g = (o as THREE.Mesh).geometry; g?.dispose(); });
@@ -347,6 +350,14 @@ export class BoneBody implements Body {
   fade(opacity: number) {
     this.group.visible = opacity > 0.01;
     for (const m of Object.values(this.mesh)) (m.material as THREE.MeshStandardMaterial).opacity = opacity;
+  }
+
+  dim(side: "r" | "l", upper: number, lower: number) {
+    for (const [name, o] of [["humerus", upper], ["forearm", lower], ["hand", lower]] as const) {
+      const mesh = this.mesh[`${name}_${side}`], mat = mesh.material as THREE.MeshStandardMaterial, faint = o < 0.99;
+      mat.opacity = o;
+      if (mat.transparent !== faint) { mat.transparent = faint; mat.needsUpdate = true; mesh.castShadow = !faint; }
+    }
   }
 
   tint(limbs: Limb[], color: number | null) {

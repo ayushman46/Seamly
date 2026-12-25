@@ -150,10 +150,11 @@ describe("the release point of an analysed delivery", () => {
     for (const n of ["club", "club-front", "nets-behind", "synthetic"]) {
       const r = sample(n), rel = releaseOf(r)!;
       expect(rel.frame).toBe(r.events.br!.frame - r.frames.start);
-      expect(rel.from[1]).toBeGreaterThan(1.6); expect(rel.from[1]).toBeLessThan(2.6);
+      expect(rel.from[1]).toBeGreaterThan(1.5);   // (the nets bowler leans 36 degrees and his arm 29: his hand is low)
+      expect(rel.from[1]).toBeLessThan(2.6);
       expect(rel.from[2]).toBeGreaterThan(-2.2); expect(rel.from[2]).toBeLessThan(0.5);
       expect(Math.sign(rel.from[0])).toBe(r.bowling_arm.arm === "right" ? -1 : 1);
-      expect(rel.heightMeasured).toBe(true);
+      expect(rel.heightMeasured).toBe(r.view.view === "side_on");   // from behind or in front it is the 3D body's
       // every length from a yorker to a bouncer can be bowled from it at club and at international pace
       for (const kmh of [95, 145]) for (const length of [1, 7, 12]) expect(readDelivery(rel.from, kmh / 3.6, { length, line: 0 })).not.toBeNull();
     }

@@ -11,12 +11,29 @@ export const MIN_FPS = 20;
 export const DEFAULT_HEIGHT_M = 1.8;
 export const MAX_VIDEO_SECONDS = 60;
 
+export interface DeliveryPick { shot: number; track: number; peak: number }   // peak: the frame of the arm's fastest turn
+
+/** Which of `list` is the delivery `pick` names: the arm swing in that shot whose fastest moment is nearest, within 0.4 s
+ * (deliveries offered side by side are 0.8 s apart), the same track first when it is one of several. -1 when none is. */
+export function findPick(list: { shot: number; track: number; peak: number | null }[], pick: DeliveryPick, fps: number): number {
+  let best = -1, cost = Infinity;
+  list.forEach((c, i) => {
+    if (c.shot !== pick.shot || c.peak === null) return;
+    const off = Math.abs(c.peak - pick.peak) / fps;
+    if (off <= 0.4 && off + (c.track === pick.track ? 0 : 1) < cost) { best = i; cost = off + (c.track === pick.track ? 0 : 1); }
+  });
+  return best;
+}
+
 export interface Options {
   bowling_arm: "auto" | "right" | "left";
   height_m: number | null;
   slowmo_factor: number;
   shot: number | null;
   candidate: number | null;
+  /** The person `candidate` meant in the list it was chosen from. The list is ordered (and thinned) by rules that change,
+   * so a number saved with an older analysis can be somebody else today: this is what is looked for. */
+  pick?: DeliveryPick;
   gender?: number;
 }
 
@@ -32,6 +49,8 @@ export function optionsFrom(d: Partial<Options> | null | undefined): Options {
     const v = src[k];
     o[k] = typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : null;
   }
+  const p = src.pick;
+  if (p && [p.shot, p.track, p.peak].every((v) => Number.isFinite(v))) o.pick = { shot: p.shot, track: p.track, peak: p.peak };
   return o;
 }
 

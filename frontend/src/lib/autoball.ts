@@ -8,9 +8,10 @@ import { isCamera, solveCamera, solveCameraPoints, worldOf, type Camera, type Ca
 import { marksFor, sameCamera, type CamSource } from "./samecam";
 import { grayOf, motion, type Gray, type Shift } from "./ballfind";
 import { concerns } from "./sanity";
+import { armInDoubt } from "./shown";
 import * as T from "./tracker";
 
-export type Unaided = { ok: true; kmh: number } | { ok: false; why: "no-video" | "no-camera" | "not-found" | "stopped" };
+export type Unaided = { ok: true; kmh: number } | { ok: false; why: "no-video" | "no-camera" | "not-found" | "stopped" | "arm" };
 
 /** Is the flight found good enough to keep with no one checking it? (the rule of the first, automatic track) */
 export function keepable(tr: { used: number; rmsPx: number; release: { kmh: { value: number; sigma: number } } }, w: number): boolean {
@@ -45,7 +46,7 @@ async function sameSpot(from: CamSource, reader: { w: number; h: number; get: (f
   try {
     const lender = await (api as unknown as { forTracking: (id: string) => Promise<Light> }).forTracking(from.id);
     if (!lender) return false;
-    const { w, h } = reader, lf = await FrameSource.open(lender.video, 1e9);
+    const { w, h } = reader, lf = await FrameSource.open(lender.video, 1e9, lender.result.video.reader ?? 1);
     try {
       const c = document.createElement("canvas"); c.width = w; c.height = h;
       const g = c.getContext("2d", { willReadFrequently: true })!;
@@ -71,8 +72,10 @@ export async function trackUnaided(id: string, list: AnalysisMeta[], onProgress?
   if (!got || !got.result.events.br) return { ok: false, why: "no-video" };
   const { meta, result, video } = got;
   // not on a clip the page itself will not vouch for (the wrong person followed, say), nor over a track made meanwhile
+  // (nor while the bowling arm is a question: the ball would start from a hand, at a release, that may not be the ones)
+  if (armInDoubt(result)) return { ok: false, why: "arm" };
   if (meta.track || concerns(result).some((c) => c.level === "block")) return { ok: false, why: "not-found" };
-  const fs = await FrameSource.open(video, 1e9);
+  const fs = await FrameSource.open(video, 1e9, result.video.reader ?? 1);
   try {
     const k = Math.min(1, 1920 / fs.info.width), w = Math.round(fs.info.width * k), h = Math.round(fs.info.height * k);
     const c = document.createElement("canvas"); c.width = w; c.height = h;
@@ -108,7 +111,8 @@ export async function trackUnaided(id: string, list: AnalysisMeta[], onProgress?
       if (cancelled()) return { ok: false, why: "stopped" };
       // (a camera worked out from the bowler's end alone knows the far end poorly: one broadcast spinner came out 17%
       // slow against the speed gun that way, outside its own range. With nobody looking, such a ball is left for taps.)
-      if (!found || (found.how === "near creases" && !found.far?.length)) return { ok: false, why: "no-camera" };
+      // (nor the two wickets alone: the pitch came out 1 to 2 m wrong in length that way, and 128 km/h read as 112 +- 6)
+      if (!found || found.how === "stumps" || (found.how === "near creases" && !found.far?.length)) return { ok: false, why: "no-camera" };
       // the bowler measured on that pitch first, exactly as the page does when such a clip opens: the release it finds
       // is where the ball starts
       const { measureWithDoubt, recordOnPitch } = await import("./onpitch");

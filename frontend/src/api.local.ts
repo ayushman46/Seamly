@@ -7,7 +7,7 @@ import type { AnalysisMeta, AnalysisResult, BowlingLogEntry, CreaseRecord, Event
 import type { TrackRecord } from "./lib/tracker";
 import { cleanOnPitch, type OnPitchRecord } from "./lib/onpitch";
 import * as db from "./engine/store";
-import { AnalysisError, backend, optionsFrom, type Options } from "./engine/common";
+import { AnalysisError, backend, findPick, optionsFrom, type DeliveryPick, type Options } from "./engine/common";
 import type { Overrides, StageA } from "./engine/pipeline";
 
 // the pipeline (and ONNX Runtime with it) is only downloaded when an analysis or an edit runs. After a new
@@ -30,12 +30,15 @@ import { creaseCall } from "./lib/crease";
 import { cameraOf, sharedContacts, speedFix, syncOffset, twoView as fuseTwo, type SharedContacts, type SpeedFix, type TwoView } from "./lib/twoview";
 import { isoDate, parseOvers } from "./lib/bowlingLog";
 import { runupSpeed, type Runup } from "./lib/runup";
+import { armInDoubt, holdForArm } from "./lib/shown";
 
 type Meta = AnalysisMeta & {
   engine_rev?: string;
   overrides?: Overrides;
   summary?: ReturnType<typeof summarise>;
-  previous?: { options: Options; overrides: Overrides } | null;
+  /** what a re-analysis goes back to when it fails: the choices, and what was measured on top of the analysis */
+  previous?: { options: Options; overrides: Overrides; on_top?: OnTop } | null;
+  gen_new?: string | null;   // where the analysis now running puts its frames (cleared away if it is interrupted)
   input_type?: string;
   started?: number;
   finished?: number;
@@ -47,6 +50,9 @@ type Meta = AnalysisMeta & {
 /** Where an analysis' original video is stored: its own, or the analysis it was split from (deliveries found in one video
  * share one stored copy). */
 const inputKey = (id: string, m: Meta | undefined = metas.get(id)) => `${m?.source_id ?? id}/input`;
+/** Measured by the user (or the app) on top of an analysis, on its frames: a new analysis starts without them. */
+type OnTop = Pick<Meta, "pace" | "crease" | "track" | "onpitch">;
+const onTop = (m: Meta): OnTop => ({ pace: m.pace ?? null, crease: m.crease ?? null, track: m.track ?? null, onpitch: m.onpitch ?? null });
 type StoredPlayer = Omit<Player, "analyses" | "latest_score" | "last_analysis">;
 
 /** How sure the bowling arm is (1 when the user set it), kept with the metadata so lists can mark a guess. */
@@ -90,11 +96,12 @@ function loadAll(): Promise<void> {
       for (const m of metas.values()) {
         if (m.status !== "running" && m.status !== "queued") continue;
         if (m.owner && m.owner !== TAB && live.has(`seamly-tab-${m.owner}`)) continue;
+        if (m.gen_new && m.gen_new !== m.gen) await db.delPrefix("blob", `${m.id}/${m.gen_new}`).catch(() => undefined);
         if (m.previous) {
-          await writeMeta(m.id, { status: "done", progress: 1, stage: "done", stage_label: "Complete", options: m.previous.options,
+          await writeMeta(m.id, { ...(m.previous.on_top ?? {}), gen_new: null, status: "done", progress: 1, stage: "done", stage_label: "Complete", options: m.previous.options,
             overrides: m.previous.overrides, previous: null, notice: "The re-analysis was interrupted (the page was closed or reloaded), so the previous result is kept." });
         } else {
-          await writeMeta(m.id, { status: "failed", error: "The analysis was interrupted because the page was closed or reloaded. Press Retry to run it again - keep this tab open until it finishes.", previous: null });
+          await writeMeta(m.id, { status: "failed", gen_new: null, error: "The analysis was interrupted because the page was closed or reloaded. Press Retry to run it again - keep this tab open until it finishes.", previous: null });
         }
       }
     })();
@@ -113,21 +120,54 @@ async function writeMeta(id: string, fields: Partial<Meta>, persist = true): Pro
   return m;
 }
 
-/** Re-read an analysis another tab is working on (this tab's copy doesn't see its progress). */
-async function refresh(id: string): Promise<void> {
+/** Re-read an analysis another tab may have changed: each tab keeps its own copy of the metadata and writes it back
+ * whole, so an edit made on an old copy would undo the other tab's work (after a re-analysis there, it pointed the
+ * record at frames that no longer exist). True when the other tab analysed the video again: what this page shows, and
+ * its frame numbers, are then the old analysis's. */
+const writing = new Set<string>();   // (this tab is storing this one: its own copy is about to be the newest)
+async function refresh(id: string): Promise<boolean> {
   const m = metas.get(id);
-  if (m && (m.status === "running" || m.status === "queued") && m.owner !== TAB) {
-    const fresh = await db.get<Meta>("meta", id);
-    if (fresh) metas.set(id, fresh); else metas.delete(id);
-  }
+  if (!m || id === running || queue.includes(id) || writing.has(id)) return false;
+  const fresh = await db.get<Meta>("meta", id);
+  if (metas.get(id) !== m || writing.has(id)) return false;   // changed here while it was being read
+  if (!fresh) { metas.delete(id); forget(id); dropUrls(id); return false; }
+  if (!((fresh.updated ?? 0) > (m.updated ?? 0))) return false;
+  metas.set(id, fresh);
+  if (fresh.status !== "done") return false;
+  const open = results.has(id), redone = (fresh.gen ?? "") !== (m.gen ?? "");
+  forget(id);
+  if (redone) dropUrls(id);
+  // (a page showing it goes on needing its frames, its mesh and its exports)
+  if (open) { const r = await loadStored(id); if (r) await loadFiles(id, r); }
+  return redone;
 }
+
+/** Let go of an analysis's result, mesh and exports (its frames' addresses stay: dropUrls). */
+function forget(id: string) {
+  results.delete(id); meshBufs.delete(id); stale.delete(id);
+  for (const [k, u] of urls) if (k.startsWith(`${id}/`) && !k.startsWith(`${id}/f/`) && k !== `${id}/input`) { URL.revokeObjectURL(u); urls.delete(k); }
+  for (const [k, u] of objCache) if (k.startsWith(`${id}/`)) { URL.revokeObjectURL(u); objCache.delete(k); }
+}
+const REDONE = "This video was analysed again in another tab. Reload the page to see the new analysis before changing it.";
 
 const PUBLIC = ["id", "name", "created", "updated", "status", "progress", "stage", "stage_label", "error", "score", "grade", "view", "arm",
   "thumb_frame", "options", "timing_s", "elapsed", "size_mb", "notice", "suggest", "player_id", "input_type", "arm_conf", "pace", "crease", "track", "onpitch", "source_id", "pair", "angled"] as const;
 
+/** The bowling arm of a stored analysis is still a question for the user (its ball is then not tracked with no help). */
+const doubtful = (m: Meta) => m.arm_conf != null && armInDoubt({ bowling_arm: { confidence: m.arm_conf, source: m.arm_conf === 1 ? "user" : "auto" }, view: { view: m.summary?.view ?? m.view } } as unknown as AnalysisResult);
+/** An analysis's card and summary as the lists and trends show them: with its arm still a question, no score and no
+ * ratings, as on its page (lib/shown.holdForArm). One saved before the arm was asked about carries them in its record. */
+function held(m: Meta): Meta {
+  if (m.status !== "done" || !doubtful(m)) return m;
+  const s = m.summary;
+  return { ...m, score: null, grade: null, summary: s && { ...s, score: null, grade: null, top: null, close: undefined,
+    metrics: Object.fromEntries(Object.entries(s.metrics ?? {}).map(([k, x]) => [k, { ...x, rating: "unrated", reliability: "estimate" }])) } } as Meta;
+}
+
 function pub(m: Meta): AnalysisMeta {
   const out = {} as Record<string, unknown>;
-  for (const k of PUBLIC) out[k] = (m as unknown as Record<string, unknown>)[k] ?? null;
+  const shown = held(m) as unknown as Record<string, unknown>;
+  for (const k of PUBLIC) out[k] = shown[k] ?? null;
   if (m.status === "queued") out.queue_position = queue.indexOf(m.id) + (running ? 1 : 0);
   return out as unknown as AnalysisMeta;
 }
@@ -228,7 +268,7 @@ const meshBufs = new Map<string, { rest: ArrayBuffer; pose: ArrayBuffer }>();
  * without this a clip analysed before a fix kept showing the old answer for ever (a right-arm bowler saved as
  * left-arm went on being replayed with the ball in the wrong hand after the rule was fixed). Raise it with any change
  * to what stage B reports. */
-export const ENGINE_REV = "2026-12-24b";
+export const ENGINE_REV = "2026-12-25a";
 const refreshing = new Map<string, Promise<void>>(), stale = new Set<string>();
 async function refreshStale(id: string): Promise<void> {
   const m = metas.get(id);
@@ -239,14 +279,33 @@ async function refreshStale(id: string): Promise<void> {
       const cur = metas.get(id);
       if (!cur || cur.status !== "done" || cur.engine_rev === ENGINE_REV) return;
       try { await applyEdit(id, (cur.overrides ?? {}) as Overrides); }
-      catch { stale.add(id); /* its working data is gone or unreadable: the saved result stands as it is */ }
+      catch (e) {
+        stale.add(id);   // the saved result stands as it is
+        // its working data is gone or unreadable: nothing to be done. But when the new rules refuse the user's own markers
+        // (they fitted the old reading only), the old answer must not go on standing there without a word
+        if (e instanceof AnalysisError && Object.keys(cur.overrides?.events ?? {}).length && await db.get("stagea", id).catch(() => undefined)) {
+          await writeMeta(id, { notice: "Seamly's measuring rules have improved since this was analysed, but the key moments you set don't fit the new reading, so the old result is still shown. Press \"Reset to automatic\" under the video to measure it again." });
+        }
+      }
     }).finally(() => refreshing.delete(id));
     refreshing.set(id, p);
   }
   await p;
 }
 
+const viewed = new Set<string>();   // opened on a page of this tab
+/** The same for work that goes through many analyses: one that was not open is not kept in memory. */
+async function refreshOnly(id: string): Promise<void> {
+  if (metas.get(id)?.engine_rev === ENGINE_REV) return;
+  await refreshStale(id);
+  if (viewed.has(id)) return;
+  const gaveUp = stale.has(id);
+  forget(id);
+  if (gaveUp) stale.add(id);
+}
+
 async function loadResult(id: string): Promise<AnalysisResult | undefined> {
+  viewed.add(id);
   if (results.has(id) && (metas.get(id)?.engine_rev === ENGINE_REV || stale.has(id))) return results.get(id);
   if (!results.has(id)) await loadStored(id);
   await refreshStale(id);
@@ -255,7 +314,9 @@ async function loadResult(id: string): Promise<AnalysisResult | undefined> {
 
 async function loadStored(id: string): Promise<AnalysisResult | undefined> {
   if (results.has(id)) return results.get(id);
-  const r = await db.get<AnalysisResult>("result", id);
+  const kept = await db.get<AnalysisResult>("result", id);
+  // (one saved before the arm was asked about, and never measured again since, still has its ratings: held back here)
+  const r = kept && holdForArm(kept);
   if (r) {
     results.set(id, r);
     const gen = metas.get(id)?.gen;
@@ -287,6 +348,10 @@ async function pump() {
   }
 }
 
+/** A listed delivery by when and where the arm swings (engine/common DeliveryPick). */
+const pickOf = (c: { shot: number; track: number; sweep?: { peak_frame: number } | null }): DeliveryPick | undefined =>
+  (c.sweep && Number.isFinite(c.sweep.peak_frame) ? { shot: c.shot, track: c.track, peak: c.sweep.peak_frame } : undefined);
+
 function describeRerun(m: Meta, prev: { options: Options }): string {
   const nw = Number(m.options?.slowmo_factor ?? 1), old = Number(prev.options?.slowmo_factor ?? 1);
   if (nw !== old) return nw === 1 ? " in real time" : ` at ${nw}x slow motion`;
@@ -303,7 +368,7 @@ async function runJob(id: string) {
   const gen = `g${Date.now().toString(36)}/`;
   const oldGen = meta.gen ?? "";
   try {
-    await writeMeta(id, { status: "running", progress: 0, stage: "probe", stage_label: "Loading models & reading video", started: now(), notice: null, owner: TAB });
+    await writeMeta(id, { gen_new: gen, status: "running", progress: 0, stage: "probe", stage_label: "Loading models & reading video", started: now(), notice: null, owner: TAB });
     const file = await db.get<Blob>("blob", inputKey(id, meta));
     if (!file) throw new AnalysisError("The original video is no longer stored in this browser. Analyse it again from the start.");
     const P = await engine();
@@ -331,21 +396,24 @@ async function runJob(id: string) {
       A = await run();
     } catch (e) {
       // a GPU backend can fail at run time (device lost, driver limits): retry once on WebAssembly
+      // (full storage is not the graphics card's doing: running it all again, slowly, fills up at the same place)
+      if (/storage is full/i.test(String((e as Error | undefined)?.message))) throw new AnalysisError((e as Error).message);
       if (e instanceof AnalysisError || backend() !== "webgpu") throw e;
       console.warn("WebGPU analysis failed; retrying on WebAssembly", e);
       P.useWasmOnly();
       A = await run();
     }
-    const { result, mesh } = await P.stageB(A.stageA, await withAgeStature(meta, overrides));
+    const B = await P.stageB(A.stageA, await withAgeStature(meta, overrides)), mesh = B.mesh, result = holdForArm(B.result);
     result.timing_s = Math.round((performance.now() - t0) / 100) / 10;
     await db.putMany("blob", [[mkey(id, gen, "mesh_rest.bin"), new Blob([mesh.rest])], [mkey(id, gen, "pose.bin"), new Blob([mesh.pose])]]);
     const c = result.coaching;
     const cur = metas.get(id);
     if (!cur) throw new AnalysisError("This analysis was deleted.");
-    const done = { ...cur, status: "done", progress: 1, stage: "done", stage_label: "Complete", finished: now(), score: c.score, grade: c.grade,
+    const at = A.stageA.meta.options.candidate;   // (where the delivery asked for is in today's list)
+    const done = { ...cur, ...(cur.options && at !== undefined ? { options: { ...cur.options, candidate: at } } : {}), status: "done", progress: 1, stage: "done", stage_label: "Complete", finished: now(), score: c.score, grade: c.grade,
       view: result.view.view, angled: !!result.view.oblique, arm: result.bowling_arm.arm, arm_conf: armConf(result), auto_events: overrides.events ? undefined : autoEvents(result),
       thumb_frame: result.events.br.frame, timing_s: result.timing_s,
-      summary: summarise(result), error: null, previous: null, suggest: null, elapsed: result.timing_s, gen, overrides, engine_rev: ENGINE_REV, updated: now() } as Meta;
+      summary: summarise(result), error: null, previous: null, suggest: null, elapsed: result.timing_s, gen, gen_new: null, overrides, engine_rev: ENGINE_REV, updated: now() } as Meta;
     // one transaction: stage A, result and the metadata pointing at the new generation commit together
     await db.write(["stagea", "result", "meta"], (st) => { st.stagea.put(A.stageA, id); st.result.put(result, id); st.meta.put(done, id); });
     metas.set(id, done);
@@ -367,9 +435,9 @@ async function runJob(id: string) {
       : `Unexpected error while analysing this video (${err?.name || "Error"}${err?.message ? `: ${err.message}` : ""}). Please try another clip or retry.`;
     if (prev) {
       await writeMeta(id, { status: "done", progress: 1, stage: "done", stage_label: "Complete", finished: now(), error: null, options: prev.options as unknown as AnalysisMeta["options"],
-        overrides: prev.overrides, previous: null, notice: `The re-analysis${describeRerun(meta, prev)} didn't work, so the previous result is kept. ${msg}` });
+        overrides: prev.overrides, ...(prev.on_top ?? {}), gen_new: null, previous: null, notice: `The re-analysis${describeRerun(meta, prev)} didn't work, so the previous result is kept. ${msg}` });
     } else {
-      await writeMeta(id, { status: "failed", error: msg, finished: now(), previous: null,
+      await writeMeta(id, { status: "failed", error: msg, finished: now(), previous: null, gen_new: null,
         suggest: known && Object.keys((e as AnalysisError).suggest).length ? (e as AnalysisError).suggest : null });
     }
   }
@@ -394,21 +462,27 @@ async function applyEdit(id: string, overrides: Overrides, latest?: EventKey[]) 
   const A = await db.get<StageA>("stagea", id);
   if (!A) throw new Error("This analysis can't be edited any more (its working data is missing). Re-analyse it.");
   const { stageB } = await engine();
-  const { result, mesh } = await stageB(A, await withAgeStature(meta, latest?.length ? { ...overrides, latest_events: latest } : overrides));
+  const B = await stageB(A, await withAgeStature(meta, latest?.length ? { ...overrides, latest_events: latest } : overrides)), mesh = B.mesh, result = holdForArm(B.result);
+  const before = results.get(id) ?? await db.get<AnalysisResult>("result", id);
   result.timing_s = meta.timing_s;
   const c = result.coaching;
   const cur = metas.get(id);
   if (!cur) throw new Error("This analysis was deleted.");
   const m = { ...cur, overrides, engine_rev: ENGINE_REV, score: c.score, grade: c.grade, notice: null, summary: summarise(result), arm: result.bowling_arm.arm, arm_conf: armConf(result),
-    view: result.view.view, angled: !!result.view.oblique, thumb_frame: result.events.br.frame, updated: now(), crease: recheckCrease(cur.crease, result) } as Meta;
+    view: result.view.view, angled: !!result.view.oblique, thumb_frame: result.events.br.frame, updated: now(), crease: recheckCrease(cur.crease, result),
+    onpitch: before && sameDelivery(before, result) ? cur.onpitch : marksOnly(cur.onpitch), track: before ? trackAfter(cur.track, before, result) : cur.track,
+    // (with nothing set by hand, this is what the app finds by itself under today's rules)
+    ...(!Object.keys(overrides.events ?? {}).length && !overrides.bowling_arm && !overrides.view ? { auto_events: autoEvents(result) }
+      // (found under older rules: a marker put on one of those frames is the user's own choice, not "back to automatic")
+      : cur.engine_rev !== ENGINE_REV ? { auto_events: undefined } : {}) } as Meta;
   // result, mesh and metadata commit together, so they can never disagree
-  await db.write(["result", "blob", "meta"], (st) => {
+  writing.add(id);
+  try { await db.write(["result", "blob", "meta"], (st) => {
     st.result.put(result, id);
     st.blob.put(new Blob([mesh.rest]), mkey(id, cur.gen, "mesh_rest.bin"));
     st.blob.put(new Blob([mesh.pose]), mkey(id, cur.gen, "pose.bin"));
     st.meta.put(m, id);
-  });
-  metas.set(id, m);
+  }); metas.set(id, m); } finally { writing.delete(id); }
   results.set(id, result);
   meshBufs.set(id, mesh);
   for (const k of [...objCache.keys()]) if (k.startsWith(`${id}/`)) objCache.delete(k);
@@ -417,6 +491,25 @@ async function applyEdit(id: string, overrides: Overrides, latest?: EventKey[]) 
   setUrl(`${id}/export.json`, exportJson(id, result));
   setUrl(`${id}/export.csv`, new Blob([seriesCsv(result)], { type: "text/csv" }));
   return { meta: pub(m), result: result as AnalysisResult };
+}
+
+/** The same arm, release and front-foot landing: what the figures measured on the pitch were measured from. */
+const sameDelivery = (a: AnalysisResult, b: Pick<AnalysisResult, "bowling_arm" | "events">) =>
+  a.bowling_arm.arm === b.bowling_arm.arm && a.events.br?.frame === b.events.br?.frame && a.events.ffc?.frame === b.events.ffc?.frame;
+/** A kept ball track after the arm or the release was changed under it. It starts at the analysis's release and hand unless
+ * the user (or the ball) placed its own release, so its speed is that of another delivery: one nobody looked at goes, and
+ * one the user had checked is to be looked at again (opening it fits it afresh). */
+function trackAfter(t: TrackRecord | null | undefined, a: AnalysisResult, b: Pick<AnalysisResult, "bowling_arm" | "events">): TrackRecord | null {
+  if (!t) return null;
+  const arm = a.bowling_arm.arm !== b.bowling_arm.arm, br = a.events.br?.frame !== b.events.br?.frame;
+  if (!arm && !(br && (t.release ?? null) === null)) return t;
+  return t.unchecked && !t.recheck ? null : { ...t, unchecked: true, recheck: true };
+}
+/** The user's marks on the pitch without the figures measured from another arm or release (measured again when the view is
+ * opened). Marks the app found by itself go too: it looks again. */
+function marksOnly(o: OnPitchRecord | null | undefined): OnPitchRecord | null {
+  if (!o || o.auto) return null;
+  return { ...o, release: null, releaseSigma: null, releaseFrame: null, front: null, back: null, stride: null, stature: null, popping: null, runup: null };
 }
 
 // edits run one at a time per analysis (quick successive marker drags must not drop each other)
@@ -462,7 +555,7 @@ function playerOut(p: StoredPlayer): Player {
   }
   const mine = [...metas.values()].filter((m) => m.player_id === p.id && m.status === "done").sort((a, b) => (a.created ?? 0) - (b.created ?? 0));
   const last = mine[mine.length - 1];
-  return { ...p, analyses: mine.length, latest_score: last ? last.score ?? null : null, last_analysis: last ? last.created : null } as Player;
+  return { ...p, analyses: mine.length, latest_score: last ? held(last).score ?? null : null, last_analysis: last ? last.created : null } as Player;
 }
 
 async function requirePlayer(pid: string): Promise<StoredPlayer> {
@@ -504,6 +597,7 @@ function cleanTrack(t: unknown): TrackRecord | null {
     // (left out when the file has none, so it is worked out once from the kept sightings: progress())
     ...(Array.isArray(r.releaseP) && r.releaseP.length === 3 && r.releaseP.every((v) => typeof v === "number" && Number.isFinite(v)) ? { releaseP: r.releaseP.slice() } : r.releaseP === null ? { releaseP: null } : {}),
     ...(r.unchecked === true ? { unchecked: true } : {}),
+    ...(r.recheck === true ? { recheck: true } : {}),
     ...(Array.isArray(r.sure) && r.sure.length === 2 ? { sure: [r.sure[0] === true, r.sure[1] === true] as [boolean, boolean] } : {}),
   };
 }
@@ -719,16 +813,17 @@ export const api = {
       const r = await loadResult(id);
       if (r) {
         await loadFiles(id, r);
-        return { meta: pub(m), result: r };
+        return { meta: pub(requireMeta(id)), result: r };   // (loading it may have measured it again)
       }
     }
-    return { meta: pub(m) };
+    return { meta: pub(requireMeta(id)) };
   },
   status: async (id: string) => { await loadAll(); await refresh(id); return pub(requireMeta(id)); },
   /** A finished analysis's result and video and nothing else, read straight from the store and not kept in memory:
    * for work that goes through many analyses in a row (lib/autoball.ts). */
   forTracking: async (id: string): Promise<{ meta: AnalysisMeta; result: AnalysisResult; video: Blob } | null> => {
     await loadAll();
+    await refreshOnly(id);   // (one saved under older rules may have the ball in the other hand)
     const m = metas.get(id);
     if (!m || m.status !== "done") return null;
     const result = results.get(id) ?? await db.get<AnalysisResult>("result", id), video = await db.get<Blob>("blob", inputKey(id));
@@ -760,6 +855,7 @@ export const api = {
   recompute: (id: string, body: { events?: Partial<Record<EventKey, number | null>>; bowling_arm?: string; height_m?: number; view?: string; slowmo_factor?: number; gender?: number }) =>
     serial(id, async () => {
       await loadAll();
+      if (await refresh(id)) throw new Error(REDONE);
       const meta = requireEditable(id);
       const over: Overrides = {};
       if (body.events) over.events = body.events;
@@ -777,15 +873,19 @@ export const api = {
       const merged: Overrides = { ...prev, ...over };
       if (over.events) {
         const ev = { ...(prev.events ?? {}), ...over.events };
-        // a marker put back on the frame found automatically is no longer an edit
         const auto = meta.auto_events ?? {};
-        merged.events = Object.fromEntries(Object.entries(ev).filter(([k, v]) => ["bfc", "ffc", "uah", "br", "ft"].includes(k) && v !== null && v !== undefined
-          && auto[k as EventKey] !== v));
+        const set = Object.entries(ev).filter(([k, v]) => ["bfc", "ffc", "uah", "br", "ft"].includes(k) && v !== null && v !== undefined);
+        // Markers all back on the frames found automatically are no longer edits. Only all of them, with the arm and view as
+        // found too: moving the release moves the landing by itself, and putting the landing back where the app first had
+        // it is then a correction like any other (it used to be dropped, and the page blamed the order of the delivery).
+        const plain = !merged.bowling_arm && !merged.view && set.every(([k, v]) => auto[k as EventKey] === v);
+        merged.events = plain ? {} : Object.fromEntries(set);
       }
       return applyEdit(id, merged, Object.keys(over.events ?? {}) as EventKey[]);
     }),
   reset: (id: string, eventsOnly = false) => serial(id, async () => {
     await loadAll();
+    if (await refresh(id)) throw new Error(REDONE);
     const meta = requireEditable(id);
     const keep: Overrides = eventsOnly ? Object.fromEntries(Object.entries(meta.overrides ?? {}).filter(([k]) => k !== "events")) : {};
     return applyEdit(id, keep);
@@ -807,8 +907,13 @@ export const api = {
     const req = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined && v !== null));
     const opts: Partial<Options> = { ...oldOpts, ...carried, ...req };
     if ("slowmo_factor" in req && req.slowmo_factor !== oldOpts.slowmo_factor && !("candidate" in req)) opts.candidate = null;
+    // the number says who only in the list it was chosen from, this analysis's: they are looked for by when and where
+    // they swing the arm (the list made this time may be in another order, or leave them out)
+    const listed = opts.candidate == null ? undefined : (results.get(id) ?? await db.get<AnalysisResult>("result", id))?.candidates?.[opts.candidate];
+    opts.pick = listed ? pickOf(listed) : opts.candidate == null ? undefined : oldOpts.pick;
     const keep: Overrides = prev.gender !== undefined ? { gender: prev.gender } : {};
-    const previous = meta.status === "done" ? { options: oldOpts, overrides: prev } : null;
+    if (prev.view && !("candidate" in req)) keep.view = prev.view;   // the camera is where the user said, at any clip speed
+    const previous = meta.status === "done" ? { options: oldOpts, overrides: prev, on_top: onTop(meta) } : null;
     // a saved ball speed was timed on the old analysis' frames (and clip speed): it has to be measured again
     await writeMeta(id, { options: optionsFrom(opts) as unknown as AnalysisMeta["options"], overrides: keep, error: null, previous, status: "queued", progress: 0, stage: null, suggest: null, owner: TAB, pace: null, crease: null, track: null, onpitch: null });
     submit(id);
@@ -825,8 +930,14 @@ export const api = {
     if (!(await db.get<Blob>("blob", inputKey(id, m)))) throw new Error("The original video isn't stored in this browser, so its other deliveries can't be analysed here.");
     const src = m.source_id ?? id;
     const family = [...metas.values()].filter((x) => (x.source_id ?? x.id) === src);
-    const candidateOf = (x: Meta) => (x.options as unknown as Options | null)?.candidate ?? 0;
-    const taken = new Set(family.map(candidateOf));
+    // which of them are analysed: by the delivery each one followed, not its number (their lists can differ)
+    const inList = r.candidates.map((c) => ({ shot: c.shot, track: c.track, peak: c.sweep?.peak_frame ?? null })), taken = new Set<number>();
+    for (const x of family) {
+      const o = x.options as unknown as Options | null, b = x.id === id ? r : await db.get<AnalysisResult>("result", x.id);
+      const p = (b?.bowler ? pickOf({ shot: b.bowler.shot, track: b.bowler.track, sweep: b.bowler.score?.sweep }) : undefined) ?? o?.pick;
+      const i = p ? findPick(inList, p, r.video.fps) : -1;
+      taken.add(i >= 0 ? i : p ? -1 : o?.candidate ?? 0);
+    }
     const base = (metas.get(src)?.name ?? m.name).replace(/ · ball \d+$/, "");
     // the choices made at upload (arm, height, clip speed) apply to the whole video; corrections made on one delivery don't
     const opts = { ...((m.options ?? {}) as unknown as Options) };
@@ -836,7 +947,7 @@ export const api = {
     for (let i = 0; i < r.candidates.length; i++) {
       if (taken.has(i)) continue;
       const nid = db.newId();
-      const nm = { ...newMeta(nid, `${base} · ball ${order.indexOf(i) + 1}`, 0, { ...opts, candidate: i }, m.player_id ?? null, m.input_type ?? "video/mp4"),
+      const nm = { ...newMeta(nid, `${base} · ball ${order.indexOf(i) + 1}`, 0, { ...opts, candidate: i, pick: pickOf(r.candidates[i]) }, m.player_id ?? null, m.input_type ?? "video/mp4"),
         source_id: src, size_mb: m.size_mb } as Meta;
       metas.set(nid, nm);
       await db.put("meta", nid, nm);
@@ -904,7 +1015,8 @@ export const api = {
     // one clip's clip speed looks wrong (its clock is off, so "the same moment" would be a different one)
     const sync = syncOffset(side, rear);
     const speed = speedFix(side, rear);
-    const carried: SharedContacts = speed ? { side: {}, rear: {}, from: {} } : sharedContacts(side, rear, sync.offset);
+    // (nor while a clip's bowling arm is a question: which foot is the front one rests on it)
+    const carried: SharedContacts = speed || armInDoubt(side) || armInDoubt(rear) ? { side: {}, rear: {}, from: {} } : sharedContacts(side, rear, sync.offset);
     // each clip that receives a contact is measured again with it, as a fixed marker; only contacts that were applied
     // are reported, and a re-measure that fails or reads the camera differently is set aside
     const applied: SharedContacts = { side: {}, rear: {}, from: carried.from };
@@ -922,7 +1034,7 @@ export const api = {
           const A = await db.get<StageA>("stagea", id);
           if (!A) { fallback = true; return r; }
           const { stageB } = await engine();
-          nr = (await stageB(A, input)).result as AnalysisResult;
+          nr = holdForArm((await stageB(A, input)).result as AnalysisResult);
           remeasured.set(key, nr);
           while (remeasured.size > REMEASURED_MAX) remeasured.delete(remeasured.keys().next().value!);
         }
@@ -966,6 +1078,8 @@ export const api = {
   },
   patch: async (id: string, body: { name?: string; player_id?: string | null; pace?: PaceRecord | null; crease?: CreaseRecord | null; track?: TrackRecord | null; onpitch?: OnPitchRecord | null }) => {
     await loadAll();
+    // (what was measured on the frames of an analysis that has been replaced since doesn't belong to the new one)
+    if (await refresh(id) && (body.pace || body.crease || body.track || body.onpitch)) throw new Error(REDONE);
     requireMeta(id);
     const f: Partial<Meta> = {};
     if ("crease" in body) {
@@ -1066,9 +1180,13 @@ export const api = {
     await db.del("player", pid);
     return { deleted: pid };
   },
-  progress: async (pid: string): Promise<PlayerProgress> => {
+  progress: async (pid: string, onOlder?: (done: number, of: number) => void): Promise<PlayerProgress> => {
     await loadAll();
     const p = await requirePlayer(pid);
+    // deliveries measured under older rules are measured again first (a second or two each, once): a trend across two
+    // sets of rules shows the rules changing, not the bowler
+    const older = [...metas.values()].filter((m) => m.player_id === pid && m.status === "done" && m.engine_rev !== ENGINE_REV && !stale.has(m.id));
+    for (const [i, m] of older.entries()) { onOlder?.(i, older.length); await refreshOnly(m.id); }
     const mine = [...metas.values()].filter((m) => m.player_id === pid);
     // ball speeds, oldest first: timed over the pitch (lib/pace.ts), or from the tracked flight when the ball was
     // tracked and not timed (with the ± the tracker shows)
@@ -1099,9 +1217,9 @@ export const api = {
       .map((m) => ({ id: m.id, created: m.created, name: m.name, kmh: m.track!.kmh, kmhSigma: m.track!.kmhSigma, length: m.track!.length, line: m.track!.line,
         height: m.track!.height, atX: m.track!.atX ?? null, release: m.track!.releaseP ? [m.track!.releaseP[0], m.track!.releaseP[1]] as [number, number] : null, hitting: m.track!.hitting, swing: m.track!.swing, deviation: m.track!.deviation, ...(m.track!.sure ? { sure: m.track!.sure } : {}), ...(m.track!.unchecked ? { unchecked: true } : {}) }));
     // deliveries the ball could be tracked on but has not been: not filmed from the side
-    const untracked = mine.filter((m) => m.status === "done" && !m.track && m.summary?.view && m.summary.view !== "side_on")
+    const untracked = mine.filter((m) => m.status === "done" && !m.track && m.summary?.view && m.summary.view !== "side_on" && !doubtful(m))
       .sort((x, y) => y.created - x.created).map((m) => ({ id: m.id, name: m.name }));
-    const prog = playerProgress(p, mine.map((m) => ({ meta: m, summary: m.summary })));
+    const prog = playerProgress(p, mine.map(held).map((m) => ({ meta: m, summary: m.summary })));
     // a ball filmed by two cameras: each session knows its pair (for a link to both together)
     const sessions = prog.sessions.map((x: { id: string }) => ({ ...x, pair: metas.get(x.id)?.pair ?? null }));
     return { player: playerOut(p), ...prog, sessions, pace, balls, untracked } as unknown as PlayerProgress;
@@ -1130,8 +1248,9 @@ export const api = {
     const m = newMeta(id, file.name.replace(/\.[^.]+$/, "") || "Delivery", file.size,
       { bowling_arm: (["auto", "left", "right"].includes(opts.bowling_arm) ? opts.bowling_arm : "auto") as Options["bowling_arm"],
         height_m: opts.height_cm ? Math.round(opts.height_cm) / 100 : null, slowmo_factor: opts.slowmo_factor }, playerId, file.type);
+    try { await db.put("meta", id, m); }
+    catch (e) { await db.del("blob", `${id}/input`).catch(() => undefined); throw e; }   // (no video left behind that nothing lists)
     metas.set(id, m);
-    await db.put("meta", id, m);
     submit(id);
     return { id };
   },

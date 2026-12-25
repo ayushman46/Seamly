@@ -6,7 +6,7 @@
  * verdicts.
  */
 import type { Coaching, Drill, Metric, Priority } from "../types";
-import { NORMS, pyFormat, pyMin, pyRound } from "./metrics";
+import { NORMS, TIMING_BIAS_MS, pyFormat, pyMin, pyRound } from "./metrics";
 
 export const DRILLS: Record<string, Drill> = {
   back_leg: {
@@ -102,7 +102,7 @@ export type Rule = [key: string, trigger: readonly string[], category: Priority[
 /** key, issue (ratings that trigger), category, drill, weight, headline (Python str.format with value), evidence */
 export const RULES: Rule[] = [
   ["front_knee_br", ["watch"], "pace", "front_leg", 1.0,
-    "Front knee softens to {v:.0f}°{pm} at release (aim for 160° or straighter)", "Moderate evidence for pace (r ≈ 0.4)"],
+    "Front knee at {v:.0f}°{pm} at release (aim for 160° or straighter)", "Moderate evidence for pace (r ≈ 0.4)"],
   ["front_knee_flexion", ["watch"], "pace", "front_leg", 0.7,
     "Front knee flexes {v:.0f}°{pm} after landing", "Moderate evidence"],
   ["trunk_flexion_ffc_br", ["watch"], "pace", "trunk_flexion", 0.8,
@@ -157,6 +157,9 @@ export const SCORE_WEIGHTS: Record<string, number> = {
 };
 export const RATING_POINTS: Record<string, number> = { good: 1.0, watch: 0.55, risk: 0.15 };
 export const MIN_SCORED = 3;
+/** And of those, how many must be clear of their line by more than their error. A reading exactly on its line earns
+ * about three quarters of the marks, so a clip where nothing could be told came out at 80, "Strong". */
+export const MIN_CLEAR = 2;
 
 /** A coaching issue as Python emits it (Priority plus the drill key insights uses). */
 export type Issue = Priority & { drill_key: string };
@@ -181,8 +184,8 @@ const BORDER_STEP: Record<string, number> = { deg: 3.0, "% height": 3.0, cm: 5.0
  * praise each need the reading to clear its line by more than its typical error; inside it the reading goes on the
  * "too close to call" list. `softScore`: the score ramps across that same error instead of jumping at the line.
  * `timingBiasMs`: landing-to-release read 15 to 21 ms long on rendered bowlers, on top of a frame. `fallback`:
- * readings with no error measured against truth (the knee's bend is the difference of two knee readings). */
-export const ADVICE = { gate: true, softScore: true, timingBiasMs: 21, fallback: { front_knee_flexion: 9 } as Record<string, number> };
+ * the error of a reading saved before it carried one (the knee's bend is the difference of two knee readings). */
+export const ADVICE = { gate: true, softScore: true, timingBiasMs: TIMING_BIAS_MS, fallback: { front_knee_flexion: 9 } as Record<string, number> };
 
 export interface Verdict { rating: "good" | "watch" | "risk"; clear: boolean; gap: number; inside: number; margin: number }
 
@@ -280,12 +283,13 @@ const gradeOf = (score: number): string => score >= 85 ? "Excellent" : score >= 
 /** coach() with the error gate: what is said, and what is left on the "too close to call" list. */
 function coachGated(metrics: Metric[], by: Record<string, Metric>, view: string, fps: number): CoachingOut {
   const usable = (m: Metric | undefined): m is Metric => !!m && m.value !== null && has(RATING_POINTS, m.rating) && m.confidence >= 0.3;
-  let num = 0, den = 0;
+  let num = 0, den = 0, clear = 0;
   const contrib: CoachingOut["score_breakdown"] = [];
   for (const [k, w] of Object.entries(SCORE_WEIGHTS)) {
     const m = by[k];
     if (!usable(m)) continue;
     const vd = verdict(m, fps)!;
+    if (vd.clear) clear++;
     const cw = w * (0.3 + 0.7 * m.confidence);
     let pts = RATING_POINTS[vd.rating];
     if (ADVICE.softScore && Number.isFinite(vd.margin) && vd.margin > 0) {
@@ -299,7 +303,7 @@ function coachGated(metrics: Metric[], by: Record<string, Metric>, view: string,
     den += cw;
     contrib.push({ key: k, label: m.label, rating: vd.rating, weight: pyRound(cw, 2) });
   }
-  const score = den !== 0 && contrib.length >= MIN_SCORED ? pyRound((100 * num) / den) : null;
+  const score = den !== 0 && contrib.length >= MIN_SCORED && clear >= MIN_CLEAR ? pyRound((100 * num) / den) : null;
   const issues: Issue[] = [];
   const close: NonNullable<CoachingOut["close"]> = [];
   for (const [key, , cat, drill, w, head, evidence] of RULES) {
@@ -340,7 +344,10 @@ function coachGated(metrics: Metric[], by: Record<string, Metric>, view: string,
     .filter((m) => has(POSITIVES, m.key) && usable(m) && !flagged.has(AREA[m.key]))
     .filter((m) => { const vd = verdict(m, fps)!; return vd.rating === "good" && vd.clear; })
     .map((m) => POSITIVES[m.key]).slice(0, 4);
-  return { score, grade: score !== null ? gradeOf(score) : null, score_breakdown: contrib, priorities, all_issues: issues, close, strengths,
+  // "Excellent" is kept for a clip with something to praise and nothing to fix
+  const g = score !== null ? gradeOf(score) : null;
+  const grade = g === "Excellent" && (!strengths.length || priorities.length) ? "Strong" : g;
+  return { score, grade, score_breakdown: contrib, priorities, all_issues: issues, close, strengths,
     capture_tips: captureTips(view, fps), disclaimer: DISCLAIMER };
 }
 

@@ -52,7 +52,7 @@ describe.each(FIXTURES)("bowler parity: %s", (name) => {
 });
 
 // ---- made-up people: who is, and is not, a bowler ----
-import { DELIVERY, SELECT, armsUp, bothArmsUp, deliverySigns, notADelivery, offerNear } from "../src/engine/bowler";
+import { DELIVERY, SELECT, armsUp, bothArmsUp, deliverySigns, notADelivery, offerNear, OVER, overTheTop, overTop } from "../src/engine/bowler";
 import type { TrackScore } from "../src/engine/bowler";
 
 /** A standing person 300 px tall whose right wrist turns a full circle about the shoulder in 12 frames (30 a second).
@@ -112,7 +112,7 @@ describe("near-deliveries can be offered after the deliveries", () => {
   beforeEach(() => { SELECT.offer = true; });
   afterEach(() => { SELECT.offer = false; });
   const ts = (track: number, deg: number, dps: number, score: number): TrackScore => ({ track, shot: 0, n: 50, first: 0, last: 49,
-    median_height: 300, overhead_frames: 3, score, legs_visibility: 1,
+    median_height: 300, overhead_frames: 3, score, legs_visibility: 1, over_top: 4,
     sweep: { side: "right", sweep_deg: deg, peak_speed: dps, start_frame: 10, end_frame: 20, peak_frame: 15 + 40 * track, direction: 1 } });
   const delivery = ts(1, 300, 1500, 10), short = ts(2, 170, 1100, 6), slow = ts(3, 170, 300, 5), small = ts(4, 120, 1100, 4);
   const still: TrackScore = { ...ts(5, 0, 0, 1), sweep: null };
@@ -213,5 +213,46 @@ describe("is the followed person bowling? (deliverySigns, notADelivery)", () => 
       expect(notADelivery(signs(walker), 0.27)).toBe("no_swing");
       expect(notADelivery(signs(stander), 0.27)).toBe("still");
     } finally { Object.assign(DELIVERY, was); }
+  });
+});
+
+describe("the bowler's arm goes up and over (overTop, overTheTop)", () => {
+  const score = (dets: Detection[]) => scoreTracks(new Map([[1, dets]]), 0, 30, 720, 1, true)[0];
+  /** the same person with the right wrist `at(f)` from the shoulder */
+  const person = (at: (f: number) => [number, number]): Detection[] => turner("down").map((d) => ({ ...d,
+    kps: d.kps.map((p, j) => (j === 10 ? [160 + at(d.frame)[0], 160 + at(d.frame)[1]] : p)) }));
+
+  it("scores a full up-and-over near 4, and an arm turned out in front of the body low", () => {
+    const over = score(turner("down"));
+    expect(over.over_top).toBeGreaterThan(OVER.is);
+    // the hand drops from shoulder height round behind and back: it turns as far, and never goes over
+    const low = person((f) => { const th = (30 * Math.min(12, Math.max(0, f - 4))) * Math.PI / 180; return [70 * Math.cos(th), 30 + 40 * Math.sin(th)]; });
+    const sw = over.sweep!;
+    expect(overTop(low, sw, 30)).toBeLessThan(OVER.not);
+  });
+
+  it("marks down both hands going up together", () => {
+    const one = score(turner("down"));
+    expect(overTop(turner("mirror"), one.sweep!, 30)).toBeLessThan(Math.min(OVER.is, one.over_top - 0.5));
+  });
+
+  const ts = (track: number, up: number, o: Partial<TrackScore> = {}, deg = 300): TrackScore => ({ track, shot: 0, n: 50, first: 0, last: 49, median_height: 300,
+    overhead_frames: 3, score: 10 - track, legs_visibility: 1, over_top: up, sweep: { side: "right", sweep_deg: deg, peak_speed: 1500, start_frame: 10, end_frame: 20, peak_frame: 15, direction: 1 }, ...o });
+  const ids = (d: TrackScore[], pool = d) => overTheTop(d, pool).map((s) => s.track);
+
+  it("follows the person whose arm went over when the first choice's did not", () => {
+    const batter = ts(1, 1.9), bowler = ts(2, 3.9, {}, 170);
+    expect(ids([batter], [batter, bowler])).toEqual([2]);
+  });
+
+  it("keeps the first choice when it went over, when nobody's plainly did, or when the other is out of sight or hardly turned an arm", () => {
+    expect(ids([ts(1, 3.2)], [ts(1, 3.2), ts(2, 4)])).toEqual([1]);
+    expect(ids([ts(1, 0.6)], [ts(1, 0.6), ts(2, 3.0)])).toEqual([1]);
+    expect(ids([ts(1, 1.9)], [ts(1, 1.9), ts(2, 3.9, { legs_visibility: 0.2 }), ts(3, 3.9, {}, 120)])).toEqual([1]);
+  });
+
+  it("does not list a batter's shot as a second delivery, and lists a second ball", () => {
+    expect(ids([ts(1, 3.8), ts(2, 2.2), ts(3, 3.7)])).toEqual([1, 3]);
+    expect(ids([ts(1, 1.0), ts(2, 2.2)])).toEqual([1, 2]);   // (nothing reads as over, as in slow motion not yet set: nobody is dropped)
   });
 });

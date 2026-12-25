@@ -85,7 +85,7 @@ export interface Candidate {
 
 export interface AnalysisResult {
   version: number;
-  video: { width: number; height: number; fps: number; frame_count: number; duration: number; shots: { start: number; end: number }[] };
+  video: { width: number; height: number; fps: number; frame_count: number; duration: number; shots: { start: number; end: number }[]; reader?: number };
   analysis_window: { start: number; end: number };
   display_scale: number;
   fps: number;
@@ -94,8 +94,11 @@ export interface AnalysisResult {
   options: { bowling_arm: string; height_m: number | null; slowmo_factor: number; candidate?: number | null };
   bowler: { track: number; shot: number; score: Candidate };
   candidates: Candidate[];
-  bowling_arm: { arm: "left" | "right"; confidence: number; source: string };
+  /** in_doubt: the engine could not settle the arm by itself, so nothing that depends on it is rated until the user says (absent on older results) */
+  bowling_arm: { arm: "left" | "right"; confidence: number; source: string; in_doubt?: boolean };
   view: { view: View; source?: string; angle_to_optical_axis_deg: number; oblique?: boolean };
+  /** the way the bowler runs, in the picture's axes (x to the right) */
+  world?: { forward?: number[] };
   events: Record<EventKey, EventInfo | null>;
   events_edited: EventKey[];
   metrics: Metric[];
@@ -113,6 +116,8 @@ export interface AnalysisResult {
   arm_lost?: number[][];
   /** Frames (1) where the non-bowling arm was not where the model drew it (the picture shows background there, engine/limbseen.ts; or the joints cannot be an arm, pose2d.armImplausible) and was placed instead: carried across from the frames either side, or tucked against the body. An estimate; arm_lost is set on the same frames. */
   arm_tucked?: number[];
+  /** Frames (1) where the bowling arm's wrist was misread (on the other hand just after the release, or for one frame): its forearm is drawn as an estimate (engine/pose2d.wristMisread). The other arm's are in arm_lost. */
+  bowl_lost?: number[];
   /** were the arms corrected by the arm tracer (engine/armnet.ts)? */
   arm_tracer?: boolean;
   /** false when the clip shows no hand above the shoulder and no stride: probably not a delivery */

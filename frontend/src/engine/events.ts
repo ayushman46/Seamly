@@ -188,7 +188,11 @@ export function upswings(lift: Arr1, lo: number, hi: number, fps: number): [numb
  * vertical, and which of those reads a hair higher is noise: the middle of the run (within 3% of an arm length
  * of the highest) is when the arm is upright.
  * And a wrist misread around the top (it reads high, drops half an arm length the next frame, and is back up
- * within 0.1 s) did not go down and up again in that time: the top is then where it is last up. */
+ * within 0.1 s) did not go down and up again in that time: the top is then where it is last up.
+ * Back up means above the shoulder again. Without that, a clean release whose wrist fell from 1.17 arm lengths above
+ * the shoulder to 1.10 below it, and read 0.51 below on the next frame, had its top put there, on a wrist by the
+ * hips: the bowling arm lost its swing, and a slightly darker copy of a phone clip came out as the other arm, nine
+ * frames late. */
 function plateauEnd(lift: Arr1, th: number, fps: number): number {
   const top = lift[th], end = Math.min(lift.length - 1, th + Math.max(2, Math.round(0.1 * fps)));
   let a = th, b = th;
@@ -197,7 +201,7 @@ function plateauEnd(lift: Arr1, th: number, fps: number): number {
   let t = Math.round((a + b) / 2), low = Infinity, back = -Infinity;
   for (let u = b + 1; u <= end; u++) {
     low = Math.min(low, lift[u]);
-    if (low < top - 0.5 && lift[u] >= low + 0.5 && lift[u] >= back - 0.1) { t = u; back = Math.max(back, lift[u]); }
+    if (low < top - 0.5 && lift[u] >= low + 0.5 && (!ARM_RULES.backUp || lift[u] > 0) && lift[u] >= back - 0.1) { t = u; back = Math.max(back, lift[u]); }
   }
   return t;
 }
@@ -268,7 +272,7 @@ export function bestUpswing(kp: Arr3, kc: Arr2, sh: number, el: number, wr: numb
 }
 
 /** The arm rules added 2026-12-23 (docs/ACCURACY.md), each switchable so the accuracy loop can measure it alone. */
-export const ARM_RULES = { again: true, againVote: 3, between: true, later: true, spin: true, level: true, firstClear: 1.0, oneScale: true, highPoint: true, floor: true };
+export const ARM_RULES = { again: true, againVote: 3, between: true, later: true, spin: true, level: true, firstClear: 1.0, oneScale: true, highPoint: true, floor: true, backUp: true, againUpright: 0.6, mirrorSure: true };
 
 /** tuned: adds the `over_top` vote (the app uses it; the Python reference engine does not have it). */
 export function decideBowlingArm(kp: Arr3, kc: Arr2, P: Arr3, fps: number, sweepHint: string | null | undefined,
@@ -299,7 +303,7 @@ export function decideBowlingArm(kp: Arr3, kc: Arr2, P: Arr3, fps: number, sweep
     // confidence. Its up-and-over then counts for nothing, and the arm is left to the other cues at low confidence.
     if (ARM_RULES.again) {
       const again = (sh: number, el: number, wr: number, t: number): number => (t < 0 ? -1 : upswings(wristLift(kp, sh, el, wr, fps), 0, kp.length, fps)
-        .find(([, th, amp]) => th - t >= 0.35 * fps && th - t <= 0.8 * fps && amp >= 1.0 && upright(kp[th]) >= 0.5)?.[1] ?? -1);
+        .find(([, th, amp]) => th - t >= 0.35 * fps && th - t <= 0.8 * fps && amp >= 1.0 && upright(kp[th]) >= ARM_RULES.againUpright)?.[1] ?? -1);
       const ar = again(6, 8, 10, tr), al = again(5, 7, 9, tl);
       // (and it counts against that arm, as much as three of the other cues: with the bowling arm unread, every one
       // of them follows the arm that moves. The release is then somewhere between this arm's two tops.)
@@ -365,6 +369,24 @@ export function decideBowlingArm(kp: Arr3, kc: Arr2, P: Arr3, fps: number, sweep
   return [s >= 0 ? "right" : "left", conf, votes, clearTop, votes.came_back === (s >= 0 ? 1 : -1) ? between : null];
 }
 
+/** The user says which arm bowled: were left and right read the wrong way round? `own`: what the app decides by itself
+ * (decideBowlingArm). So when every cue says the other arm bowled: the detector labelled the body as if it faced the
+ * other way. Or when the other arm plainly goes up and over and this one plainly does not, whatever the speed cues say.
+ * But only against a decision that was itself sure (`mirrorSure`). When the app's own answer is the arm the user gave,
+ * mirroring breaks a clip read right: "yes, right-arm" moved a release seven frames early. When it was a guess, the
+ * labels are as good as they were: "no, right-arm" to a left called at 0.06 only gave the same wrong arm the other name. */
+export function mirrorForUser(arm: Arm, own: ReturnType<typeof decideBowlingArm>): boolean {
+  const [autoArm, conf, v, clearTop] = own, other = arm === "right" ? -1 : 1;
+  if (ARM_RULES.mirrorSure && (autoArm === arm || !(clearTop || conf >= 0.5))) return false;
+  return (v.fast_high_2d === other && (v.speed_2d === other || v.over_top === other)) || (clearTop && v.over_top === other);
+}
+
+/** Is the arm decided at confidence `conf` still a question for the user? Seen from behind or in front, where the cues
+ * are weakest, an even split counts too. (The page asks by the same rule: lib/shown.ts.) */
+export function armInDoubt(conf: number, view: string): boolean {
+  return conf < 0.5 || (view !== "side_on" && round(conf, 2) <= 0.5);
+}
+
 /** Where the release is put when the frame found for it (`br`) is outside the other arm's two tops (`between`, from
  * decideBowlingArm): 0.43 of the way from the first to the second. Null when there is nothing to correct. */
 export function releaseBetween(between: [number, number] | null, br: number, T: number): number | null {
@@ -411,13 +433,14 @@ export function contactOnsets(speed: Arr1, lo: number, hi: number, thr: number, 
 }
 
 /** The event rules added 2026-12-23 (docs/ACCURACY.md), each switchable so the accuracy loop can measure it alone. */
-export const EVENT_RULES = { swing: true, fastTop: true, ankleSeen: true, ftFrom: 0.2 };
+export const EVENT_RULES = { swing: true, fastTop: true, ankleSeen: true, ftFrom: 0.2, sameStop: true, wristsApart: 0.3, ftSeen: true };
 
 /** fixed: events the user placed (window-relative frames). The remaining events are detected around them, so e.g.
- * moving back-foot contact re-searches front-foot contact after it instead of keeping a stale one. */
+ * moving back-foot contact re-searches front-foot contact after it instead of keeping a stale one.
+ * firstStop: a front-foot landing may go back to the first frame of its stop (not on a clip filmed from behind). */
 export function detectEvents(kp: Arr3, kc: Arr2, kpStab: Arr3, P: Arr3, side: Side, up: number[], forward: number[],
   fps: number, bodyPx: Arr1, sweepWindow: [number, number], sweepPeak: number | null = null,
-  fixedIn?: Partial<Record<EventKey, number | null>> | null, tuned = false): Events {
+  fixedIn?: Partial<Record<EventKey, number | null>> | null, tuned = false, firstStop = false): Events {
   const T = kp.length;
   const ms = 1000.0 / fps;
   const conf: Partial<Record<EventKey, number>> = {};
@@ -516,6 +539,14 @@ export function detectEvents(kp: Arr3, kc: Arr2, kpStab: Arr3, P: Arr3, side: Si
     if (EVENT_RULES.swing) conf.br = Math.max(0.15, conf.br * swing);
   }
 
+  // At a release the bowling hand is over the head and the other has come down: on 33 real releases read by eye the
+  // wrists were half a body height or more apart. Two wrists read on nearly the same spot are one arm read twice: the
+  // frame is not a release that was seen, nor is the arm it was found on known to be the one that bowled.
+  const oneArm = tuned && fixed.br === undefined && norm2(kp[br][side.c_wr][0] - kp[br][side.c_fwr][0], kp[br][side.c_wr][1] - kp[br][side.c_fwr][1])
+    < EVENT_RULES.wristsApart * Math.max(bodyPx[br], 1);
+  const swingConf = conf.br;   // (how clear the arm swing itself was)
+  if (oneArm) conf.br = Math.min(conf.br, 0.3);
+
   // ---------------- upper-arm horizontal: elbow rises through shoulder height ----------------
   const elRel = kp.map((f) => f[side.c_sh][1] - f[side.c_el][1]);   // >0 when elbow above shoulder
   let uah: number | null = fixed.uah ?? null;
@@ -567,6 +598,7 @@ export function detectEvents(kp: Arr3, kc: Arr2, kpStab: Arr3, P: Arr3, side: Si
   // low frame at a true contact is common.)
   const seen = (c: [number, number][], j: number) => (tuned && EVENT_RULES.ankleSeen ? c.filter(([t]) => meanN(kcAt(t - 1, t + still + 1, j)) >= 0.3) : c);
   let ffcC = seen(contactOnsets(spF, fLo, fHi, thr, still, fps), side.c_fan);
+  const onsF = ffcC;
   // Zeni secondary cue: front ankle most anterior relative to pelvis (3D) - adds candidates for side views
   const fu = dot(forward, up);
   const fwd = unitK(forward.map((v, i) => v - up[i] * fu));
@@ -592,7 +624,21 @@ export function detectEvents(kp: Arr3, kc: Arr2, kpStab: Arr3, P: Arr3, side: Si
       if (best === null || score > best[0]) best = [score, f, b, sf, sb];
     }
   }
-  const [, ffc, bfcStill, sf, sb] = best!;
+  let [, ffc, bfcStill, sf, sb] = best!;
+  // A foot that stopped and stayed still landed when it stopped. The typical time from landing to release (126 ms)
+  // pulls the choice to a second reading of the same stop a frame or two later: a medium pacer takes 170 to 210 ms.
+  // So a landing goes back to the first frame of its stop, when that was a clear stop up to 0.085 s earlier and the
+  // foot was still from then on.
+  // A leg hanging in the air before it comes down can look as still. Two things tell it from a landing: a landing foot
+  // was coming down the picture into its stop (on a poor copy of a front-on clip it was not, and a right answer was
+  // moved off), and the camera is not behind the bowler, who then swings that leg away from it: there the rule moved
+  // the landing to a foot still off the ground on all five clips it touched.
+  if (tuned && EVENT_RULES.sameStop && firstStop && fixed.ffc === undefined) {
+    const back = Math.max(1, Math.round(0.07 * fps)), ankleY = (t: number) => kpStab[Math.max(0, t)][side.c_fan][1];
+    const first = onsF.find(([t, st]) => t < ffc && ffc - t <= Math.round(0.085 * fps) && st >= 4 && amaxN(spF.slice(t, ffc + 1)) <= 2 * thr
+      && ankleY(t) - ankleY(t - back) > 0.01 * Math.max(bodyPx[t], 1));
+    if (first && bfcStill <= first[0] - Math.max(2, Math.round(0.08 * fps))) [ffc, sf] = first;
+  }
   if (sf === 0.0) meth.ffc = "timing_prior";
   if (sb === 0.0) meth.bfc = "timing_prior";
   meth.ffc ??= "foot_stops_stabilised_2d";
@@ -616,6 +662,8 @@ export function detectEvents(kp: Arr3, kc: Arr2, kpStab: Arr3, P: Arr3, side: Si
   // (looked for from 0.2 s after the release when tuned, not 0.12: the back foot dragging through just after the
   // release stalls for a frame or two there, and that was taken for the step)
   let ftC = contactOnsets(spB, br + Math.trunc((tuned ? EVENT_RULES.ftFrom : 0.12) * fps), br + Math.trunc(0.9 * fps), thr, still, fps);
+  // (nor is a step, found or placed from typical timing, shown where that ankle is not in sight)
+  if (tuned && EVENT_RULES.ftSeen) ftC = seen(ftC, side.c_ban);
   let ft = ftC.length ? ftC[0][0] : Math.min(T - 1, br + Math.trunc(0.5 * fps));
   if (fixed.ft !== undefined) { ft = fixed.ft; ftC = [[fixed.ft, 6.0]]; }
   meth.ft = ftC.length ? "back_foot_recovery_step" : "fixed_offset";
@@ -628,9 +676,9 @@ export function detectEvents(kp: Arr3, kc: Arr2, kpStab: Arr3, P: Arr3, side: Si
   if (CLAMPED.drop) {
     if (meth.ffc === "timing_prior" && fixed.bfc === undefined && br - Math.trunc(round(FFC_BR_MS[0] / ms)) < 0) { ffcOut = null; delete conf.ffc; delete meth.ffc; }
     if (meth.bfc === "timing_prior" && (ffcOut === null || ffc - Math.trunc(round(BFC_FFC_MS[0] / ms)) < 0)) { bfcOut = null; delete conf.bfc; delete meth.bfc; }
-    if (meth.ft === "fixed_offset" && br + Math.trunc(0.5 * fps) > T - 1) { ftOut = null; delete conf.ft; delete meth.ft; }
+    if (meth.ft === "fixed_offset" && (br + Math.trunc(0.5 * fps) > T - 1 || (tuned && EVENT_RULES.ftSeen && meanN(kcAt(ft - 2, ft + 3, side.c_ban)) < 0.3))) { ftOut = null; delete conf.ft; delete meth.ft; }
   }
-  return { bfc: bfcOut, ffc: ffcOut, uah, br, ft: ftOut, confidence: conf, method: meth, bfcSettled: bfcOut === null ? null : fixed.bfc === undefined ? bfcStill : bfc, swing };
+  return { bfc: bfcOut, ffc: ffcOut, uah, br, ft: ftOut, confidence: conf, method: meth, bfcSettled: bfcOut === null ? null : fixed.bfc === undefined ? bfcStill : bfc, swing, oneArm, swingConf };
 }
 
 /** Anterior direction (horizontal) from the hip line: up x (R_hip - L_hip). */

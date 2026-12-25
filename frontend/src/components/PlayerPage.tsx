@@ -27,8 +27,9 @@ export default function PlayerPage({ pid, go }: { pid: string; go: (to: string) 
   const [editing, setEditing] = useState(false);
   usePageTitle(data ? `${data.player.name}'s progress` : null);
 
+  const [older, setOlder] = useState<{ done: number; of: number } | null>(null);   // deliveries being measured again under today's rules
   const load = useCallback(() => {
-    api.progress(pid).then(setData).catch((e) => setError((e as Error).message));
+    api.progress(pid, (done, of) => setOlder({ done, of })).then(setData).catch((e) => setError((e as Error).message));
   }, [pid]);
   useEffect(load, [load]);
 
@@ -51,6 +52,7 @@ export default function PlayerPage({ pid, go }: { pid: string; go: (to: string) 
       <>
         <Header go={go} />
         <main className="page" id="main" tabIndex={-1} aria-busy="true">
+          {older && <p className="muted" role="status">Bringing older deliveries up to date with today's measuring rules: {older.done + 1} of {older.of}</p>}
           <div className="skel-page">
             <div className="skeleton-box" style={{ height: 120 }} />
             <div className="stat-tiles">{[0, 1, 2, 3].map((i) => <div key={i} className="skeleton-box" style={{ height: 104 }} />)}</div>

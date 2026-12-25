@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { solveCamera, project, worldOf, isCamera, type Camera, type Mark, type MarkId, type Pt } from "../src/lib/camcal";
-import { scan, autoTrack, withDoubt, refit, recordOf, fromRecord, shiftsOf, trackedRead, poseHints, scanFrames, type FrameGetter, type PoseHints } from "../src/lib/tracker";
+import { scan, autoTrack, withDoubt, refit, recordOf, fromRecord, shiftsOf, trackedRead, poseHints, scanFrames, releaseInDoubt, type FrameGetter, type PoseHints } from "../src/lib/tracker";
 import { grayOf, motion, blobs, STILL } from "../src/lib/ballfind";
 import { isTracked } from "../src/lib/balltrack";
 import { fly, ballAt, aimAt, BALL_R } from "../src/lib/flight";
@@ -150,8 +150,10 @@ describe("ball tracking, end to end, on a rendered delivery", () => {
   it("still finds the ball when the analysis has the release half a second out, and says its speed is rough", async () => {
     const F = film({ fps: 30, kmh: 112, length: 7.5, line: -0.1, swing: -0.1 }), { cam, getter, hints } = setup(F, F.release - 2);
     const wrong: PoseHints = { ...hints, releaseFrame: F.release + 14, hand: [100, 100], ankles: [] };
-    const sc = (await scan(getter, cam, F.release - 2, wrong))!, a = autoTrack(cam, sc, wrong, null)!;
+    const sc = (await scan(getter, cam, F.release - 2, wrong))!, a = autoTrack(cam, sc, wrong, null, undefined, true)!;
     expect(a).not.toBeNull();
+    // with nobody looking, a release the ball does not bear out is not built on
+    expect(autoTrack(cam, sc, wrong, null)).toBeNull();
     expect(Math.abs(a.hints.releaseFrame - F.release)).toBeLessThanOrEqual(2);
     expect(a.hints.releaseTSigma).toBe(1.5);
     expect(Math.abs(a.tracked.pitch!.length.value - 7.5)).toBeLessThan(0.35);   // the length does not need the release
@@ -170,12 +172,27 @@ describe("ball tracking, end to end, on a rendered delivery", () => {
     const wrong: PoseHints = { ...hints, releaseFrame: F.release + 14, hand: [100, 100], ankles: [] };
     const sc = (await scan(getter, cam, F.release - 2, wrong))!;
     // the bowler is nowhere near where the flight starts (or was not found in that frame): no flight is offered
-    expect(autoTrack(cam, sc, { ...wrong, bodyGap: () => 6 }, null)).toBeNull();
-    expect(autoTrack(cam, sc, { ...wrong, bodyGap: () => null }, null)).toBeNull();
+    expect(autoTrack(cam, sc, { ...wrong, bodyGap: () => 6 }, null, undefined, true)).toBeNull();
+    expect(autoTrack(cam, sc, { ...wrong, bodyGap: () => null }, null, undefined, true)).toBeNull();
     // the flight starts at the bowler: taken, with the release marked as rough
-    const a = autoTrack(cam, sc, { ...wrong, bodyGap: (f) => 0.4 + 0.5 * Math.max(0, f - F.release) }, null);
+    const a = autoTrack(cam, sc, { ...wrong, bodyGap: (f) => 0.4 + 0.5 * Math.max(0, f - F.release) }, null, undefined, true);
     expect(a).not.toBeNull();
     expect(a!.hints.releaseTSigma).toBe(1.5);
+  }, 60000);
+  it("doubts a release the ball is first seen well after, and one that had to be taken from the ball", () => {
+    const h: PoseHints = { releaseFrame: 20, hand: null, ankles: [], releaseHeight: null, time: (f) => f / 60, fps: 60, first: 0, last: 100 };
+    const at = (frame: number) => ({ frame, px: [0, 0] as Pt });
+    expect(releaseInDoubt(at(25), h)).toBe(false);    // 83 ms: the most seen with the right release
+    expect(releaseInDoubt(at(28), h)).toBe(true);     // 133 ms
+    expect(releaseInDoubt(at(18), h)).toBe(false);
+    expect(releaseInDoubt(at(21), h, { ...h, releaseFrame: 18 })).toBe(true);
+  });
+  it("on a pitch that is not 22 yards long, follows the ball only when someone is looking", async () => {
+    const F = film({ fps: 30, kmh: 112, length: 7.5, line: -0.1, swing: -0.1 }), { cam, getter, hints } = setup(F, F.release - 2);
+    const sc = (await scan(getter, cam, F.release - 2, hints))!;
+    expect(autoTrack(cam, { ...sc, length: { value: 18.3, sigma: 0.2 } }, hints, null)).toBeNull();
+    expect(autoTrack(cam, { ...sc, length: { value: 18.3, sigma: 0.2 } }, hints, null, undefined, true)).not.toBeNull();
+    expect(autoTrack(cam, { ...sc, length: { value: 18.3, sigma: 1.0 } }, hints, null)).not.toBeNull();   // too unsure to say
   }, 60000);
   it("finds nothing in frames with no ball, rather than something", async () => {
     const F = film({ fps: 30, kmh: 112, length: 7.5, line: -0.1, swing: 0 }), { cam, hints } = setup(F, F.release - 2);

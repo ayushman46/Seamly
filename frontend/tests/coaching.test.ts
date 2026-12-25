@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ADVICE, coach } from "../src/engine/coaching";
+import { summary } from "../src/engine/insights";
 import { FIXTURES, loadFixture } from "./fixtures";
 import { deepDiff } from "./pyparity";
 
@@ -36,7 +37,7 @@ describe("advice is held to the reading's own error", () => {
     expect(c.close).toEqual([{ key: "front_knee_br", label: "front_knee_br", value: 153, unit: "deg", margin: 9, side: "watch" }]);
     const d = coach([m("front_knee_br", 148, "watch", 9)] as unknown as M, "side_on", 60);   // 12 under: clear
     expect(d.priorities.map((p) => p.key)).toEqual(["front_knee_br"]);
-    expect(d.priorities[0].headline).toBe("Front knee softens to 148° ± 9 at release (aim for 160° or straighter)");
+    expect(d.priorities[0].headline).toBe("Front knee at 148° ± 9 at release (aim for 160° or straighter)");
     expect(d.close).toEqual([]);
   });
   it("needs a risk reading to clear the risk line by the error too", () => {
@@ -61,6 +62,25 @@ describe("advice is held to the reading's own error", () => {
     expect(three(140)).toBeLessThan(three(159.5));
     ADVICE.softScore = false;
     try { expect(three(160.5) - three(159.5)).toBeGreaterThan(10); } finally { ADVICE.softScore = true; }
+  });
+  it("gives no score when fewer than two readings are clear of their lines", () => {
+    const three = (a: number, b: number, d: number) => coach([m("front_knee_br", a, "good", 9), m("trunk_flexion_ffc_br", b, "good", 4),
+      m("trunk_forward_br", d, "good", 5)] as unknown as M, "side_on", 60);
+    const none = three(162, 26, 32);   // every one within its error of the line
+    expect([none.score, none.grade, none.strengths]).toEqual([null, null, []]);
+    expect(none.score_breakdown).toHaveLength(3);
+    expect(three(175, 26, 32).score).toBeNull();          // one clear
+    expect(three(175, 35, 32).score).not.toBeNull();      // two clear
+    const head = summary({ coaching: none, view: { view: "side_on" }, metrics: [] }).headline;
+    expect(head).toMatch(/^Too many readings are too close to call/);
+    expect(summary({ coaching: coach([], "side_on", 60), view: { view: "side_on" }, metrics: [] }).headline).toMatch(/^Not enough could be measured/);
+  });
+  it("calls a clip Excellent only with something to praise and nothing to fix", () => {
+    const base = [m("front_knee_br", 175, "good", 9), m("trunk_flexion_ffc_br", 40, "good", 4), m("trunk_forward_br", 45, "good", 5), m("trunk_lateral_br", 30, "good", 6)];
+    expect(coach(base as unknown as M, "side_on", 60).grade).toBe("Excellent");
+    const fault = coach([...base, m("release_height_pct", 100, "watch", 3, "% height")] as unknown as M, "side_on", 60);
+    expect(fault.score as number).toBeGreaterThanOrEqual(85);
+    expect([fault.priorities.length, fault.grade]).toEqual([1, "Strong"]);
   });
   it("holds a timing to a frame plus the landing's bias", () => {
     const t = (v: number) => coach([{ ...m("ffc_to_br_ms", v, "watch", 17, "ms") }] as unknown as M, "side_on", 60);

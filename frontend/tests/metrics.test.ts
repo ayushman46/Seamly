@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GATES, HAND_OUT, MARGIN, REL_H, compute, metric, pyFormat, pyRound, releaseHeight2d, type Ctx } from "../src/engine/metrics";
+import { adviceMargin } from "../src/engine/coaching";
 import { FIXTURES, loadFixture } from "./fixtures";
 import { deepDiff } from "./pyparity";
 
@@ -128,6 +129,27 @@ describe("what the app adds to the reference", () => {
     const a = metric("back_knee_bfc", "Back knee", 150, { confidence: 0.9, view: "side_on" });
     const b = metric("back_knee_bfc", "Back knee", 150, { confidence: 0.9, view: "side_on", spread: 12 });
     expect([a.margin, b.margin]).toEqual([2, 12]);
+  });
+  it("adds half of what one frame at the release does to the release height, from any side", () => {
+    for (const name of [sideName, rearName]) {
+      const c = fx(name), br = c.ev.br, at = (t: number) => releaseHeight2d({ ...c, ev: { ...c.ev, br: t } })[0];
+      const spread = 0.5 * Math.max(...[br - 1, br + 1].map(at).map((h) => (h === null ? 0 : Math.abs(h - (at(br) as number)))));
+      const m = compute(c).metrics.find((x) => x.key === "release_height_pct")!;
+      expect([name, m.reliability]).toEqual([name, "measured"]);
+      expect([name, m.margin]).toEqual([name, Math.round(Math.hypot(MARGIN.release_height_pct[c.view]!, spread))]);
+    }
+    // the bowling elbow and hand dropped by a forearm on the next frame: the reading stays, its error grows
+    const drop = (px: number) => compute(fx(sideName, (c) => { const t = c.ev.br + 1; for (const j of [c.side.c_el, c.side.c_wr]) c.kp[t][j][1] += px; })).metrics.find((x) => x.key === "release_height_pct")!;
+    const c0 = fx(sideName), fore = Math.hypot(...[0, 1].map((i) => c0.kp[c0.ev.br][c0.side.c_wr][i] - c0.kp[c0.ev.br][c0.side.c_el][i]));
+    expect(drop(fore).margin as number).toBeGreaterThan((drop(0).margin as number) + 2);
+  });
+  it("states the same error for a timing as the advice is held to, however fast the film", () => {
+    const seen: string[] = [];
+    for (const name of FIXTURES) {
+      const c = fx(name, (x) => { x.fps_unique = 240; });
+      for (const m of compute(c).metrics) if (m.unit === "ms" && m.margin !== undefined) { seen.push(name); expect(m.margin).toBe(Math.round(adviceMargin(m, 240))); }
+    }
+    expect(seen.length).toBeGreaterThan(0);
   });
   const relH = (ctx: Ctx, stride: boolean, lostWrist: boolean): number | null => {
     Object.assign(REL_H, { stride, lostWrist });

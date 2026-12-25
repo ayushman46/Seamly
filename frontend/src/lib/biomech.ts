@@ -196,53 +196,52 @@ export function buildMotion(result: AnalysisResult): Motion {
   // no foot goes into the ground (the foot named as planted isn't always the lower one in the 3D estimate)
   rootY = rootY.map((y, t) => Math.max(y, ANKLE - 0.015 - Math.min(rel[t][s.backAnkle][1], rel[t][s.frontAnkle][1])));
 
-  // 3b. The release height is measured on the video; the 3D estimate often has the hand lower (a bent arm, too much
-  // lean). Round release the bowling arm is swung up about the shoulder until the wrist is at the measured height,
-  // and if the arm alone can't reach, the trunk is stood up about the hips by what is missing. The change fades
-  // out either side of release, so the swing stays the measured swing.
+  // 3b. The release height is measured on the video; side-on the 3D estimate often has the hand lower (a bent arm).
+  // Round release the bowling arm is swung up about the shoulder towards the measured height, as far as it reaches.
+  // The change fades out either side of release, so the swing stays the measured swing.
+  // Only the arm: the trunk's lean is measured too, and it used to be stood up to make up what the arm lacked. A bowler
+  // leaning 45 degrees in the video was then drawn upright, with the ball on the other side of his body.
+  // Only side-on: from behind or in front the height is good to about 9 points of the bowler's height, no better than the
+  // 3D body itself (against rendered bowlers 5 cm low as it stands, 8 cm high when raised), so nothing is bent to it.
   const rh = result.metrics?.find((q) => q.key === "release_height_pct");
   const sg = Math.max(1.5, 0.07 * fps);
   const raise = () => {
+    if (result.view.view !== "side_on") return;
     if (!(rh && rh.value !== null && rh.reliability === "measured" && rh.rating !== "unrated")) return;
     const target = (rh.value / 100) * result.skeleton.stature_m;
     const err = target - (rel[br][s.wrist][1] + rootY[br]);
-    /** Turn `joints` about `pivot` so that `tip` rises by dy (as far as its length allows), in its own vertical plane. */
-    const lift = (fr: V3[], pivot: number, tip: number, joints: number[], dy: number): number => {
-      const O = fr[pivot], v: V3 = [fr[tip][0] - O[0], fr[tip][1] - O[1], fr[tip][2] - O[2]], L = Math.hypot(v[0], v[1], v[2]);
-      if (L < 1e-4) return dy;
+    /** Turn the arm about the shoulder so that the wrist rises by dy (as far as its length allows), in its own vertical plane. */
+    const lift = (fr: V3[], dy: number) => {
+      const O = fr[s.shoulder], tip = fr[s.wrist], v: V3 = [tip[0] - O[0], tip[1] - O[1], tip[2] - O[2]], L = Math.hypot(v[0], v[1], v[2]);
+      if (L < 1e-4) return;
       const y1 = Math.max(-0.995 * L, Math.min(0.995 * L, v[1] + dy));
       const h0 = Math.hypot(v[0], v[2]), h1 = Math.sqrt(Math.max(0, L * L - y1 * y1));
       const hx = h0 > 1e-4 ? v[0] / h0 : 0, hz = h0 > 1e-4 ? v[2] / h0 : -1;
       const a0 = Math.atan2(v[1], h0), a1 = Math.atan2(y1, h1), da = a1 - a0, c = Math.cos(da), sn = Math.sin(da);
-      for (const j of joints) {
+      for (const j of [s.elbow, s.wrist]) {
         const q: V3 = [fr[j][0] - O[0], fr[j][1] - O[1], fr[j][2] - O[2]];
         const along = q[0] * hx + q[2] * hz, side: [number, number] = [q[0] - along * hx, q[2] - along * hz];
         const a2 = along * c - q[1] * sn, y2 = along * sn + q[1] * c;   // a turn in the (along, up) plane
         fr[j] = [O[0] + a2 * hx + side[0], O[1] + y2, O[2] + a2 * hz + side[1]];
       }
-      return v[1] + dy - y1;   // what couldn't be reached
     };
-    const upper = [J.spine, J.thorax, J.nose, J.head, J.lShoulder, J.lElbow, J.lWrist, J.rShoulder, J.rElbow, J.rWrist];
     if (Math.abs(err) > 0.01) for (let t = Math.max(0, Math.floor(br - 3 * sg)); t <= Math.min(T - 1, Math.ceil(br + 3 * sg)); t++) {
-      const want = rel[t][s.wrist][1] + err * Math.exp(-0.5 * ((t - br) / sg) ** 2);
-      // the arm first, then the trunk for what the arm can't reach, then the arm again on the stood-up trunk
-      for (let pass = 0; pass < 3; pass++) {
-        const left = lift(rel[t], s.shoulder, s.wrist, [s.elbow, s.wrist], want - rel[t][s.wrist][1]);
-        if (left <= 0.005) break;
-        lift(rel[t], J.pelvis, J.thorax, upper, left);
-      }
+      lift(rel[t], err * Math.exp(-0.5 * ((t - br) / sg) ** 2));
     }
   };
   raise();
   // 3c. The arm slot (how far the bowling arm leans from upright at release, seen down the pitch) is measured on the
   // video when the camera is behind or in front. The 3D estimate is weakest exactly there (the arm's circle is edge-on
   // to the camera), so round release the arm is turned about the pitch's line through the shoulder until it leans by
-  // the measured angle, to the arm's own side; the change fades out either side of release like the height's. Leaning
-  // the arm lowers the hand a little, so the height and the lean are settled together over a few rounds.
+  // the measured angle, to the side of the shoulder the hand is on in the picture (a bowler leaning well over has the
+  // hand on the head's side of it; an arm always leaned away from the head stood on the wrong side of the shoulder on 3
+  // of 13 clips). The change fades out either side of release like the height's.
   const slotM = result.metrics?.find((q) => q.key === "arm_slot_br");
   let slotMeasured = false;
   if (result.view.view !== "side_on" && slotM && slotM.value !== null && slotM.reliability === "measured" && slotM.rating !== "unrated") {
-    const out = Math.sign(rel[br][s.shoulder][0] - rel[br][J.head][0]) || Math.sign(rel[br][s.wrist][0] - rel[br][s.shoulder][0]) || 1;
+    const k2 = result.keypoints2d?.xy?.[br], [cs, cw] = right ? [6, 10] : [5, 9];
+    const seen = k2 ? (k2[cw][0] - k2[cs][0]) * (result.view.view === "front_on" ? -1 : 1) : 0;   // in front, the picture's left is the bowler's right
+    const out = Math.sign(seen) || Math.sign(rel[br][s.shoulder][0] - rel[br][J.head][0]) || Math.sign(rel[br][s.wrist][0] - rel[br][s.shoulder][0]) || 1;
     const leanNow = () => { const a = rel[br][s.wrist], o = rel[br][s.shoulder]; return Math.atan2((a[0] - o[0]) * out, a[1] - o[1]); };
     const leanTo = () => {
       const d = (Math.min(85, slotM.value!) * Math.PI) / 180 - leanNow();
@@ -256,7 +255,6 @@ export function buildMotion(result: AnalysisResult): Motion {
       }
     };
     if (rel[br][s.wrist][1] > rel[br][s.shoulder][1]) {
-      for (let round = 0; round < 3; round++) { leanTo(); raise(); }
       leanTo();
       slotMeasured = true;
     }
@@ -479,7 +477,8 @@ export function calloutsAt(result: AnalysisResult, event: "bfc" | "ffc" | "br"):
     add("front_knee_ffc", deg, [s.frontKnee], "knee_front", 1);
     add("stride_length_pct", pct, [s.frontAnkle, s.backAnkle], "stride", -1);
   } else {
-    add("release_height_pct", pct, [s.wrist], "height", 1);
+    // (the measuring pole only side-on, where the hand is put at the height measured)
+    add("release_height_pct", pct, [s.wrist], result.view.view === "side_on" ? "height" : "none", 1);
     add("trunk_forward_br", deg, [J.thorax], "trunk", -1);
     add("trunk_lateral_br", deg, [J.thorax], "none", -1);
     add("front_knee_br", deg, [s.frontKnee], "knee_front", 1);
@@ -541,7 +540,7 @@ export function kineticChain(result: AnalysisResult): Chain {
     for (let t = lo; t <= hi; t++) if (v[t] > v[i]) i = t;
     // the top of the parabola through the three samples round the fastest frame
     const d = v[i - 1] - 2 * v[i] + v[i + 1];
-    peak.push(i > 0 && i < T - 1 && d < 0 ? i + (0.5 * (v[i - 1] - v[i + 1])) / d : i);
+    peak.push(i > 0 && i < T - 1 && d < 0 ? i + Math.max(-0.5, Math.min(0.5, (0.5 * (v[i - 1] - v[i + 1])) / d)) : i);   // (never past the next frame)
     top.push(v[i]);
   }
   const timed = fps * (1 - (result.quality?.repeated_frames ?? 0)) >= 90;
@@ -613,6 +612,15 @@ export function backLegDip(result: AnalysisResult): { t: number; angle: number }
   return best;
 }
 
+/** Which side of the pitch the replay's side camera stands on: the video's own side for a side-on clip (a bowler who runs
+ * to the right of the picture is seen from +x), so the bowler does not turn round when the video fades to the skeleton;
+ * otherwise the side a bowler over the wicket is open to. */
+export function videoSide(result: AnalysisResult): 1 | -1 {
+  const x = result.world?.forward?.[0];
+  if (result.view.view === "side_on" && x !== undefined && Math.abs(x) > 0.3) return x > 0 ? 1 : -1;
+  return result.bowling_arm.arm === "right" ? -1 : 1;
+}
+
 /** The whole replay, in the order a broadcast shows it: the video through the delivery, a dissolve into the 3D scene
  * at the gather, a stop at each key moment with its numbers, a turn right round the bowler at release, the video out. */
 export function replayScript(result: AnalysisResult): Script {
@@ -624,9 +632,9 @@ export function replayScript(result: AnalysisResult): Script {
   let start = Math.max(0, bfc - Math.round(0.45 * fps));        // the gather: a little before the back foot lands
   const realS = (a: number, b: number) => Math.max(0, b - a) / fps;
   const right = result.bowling_arm.arm === "right";
-  // the camera starts where the video's camera was: beside the pitch for a side-on clip (on the bowler's open side),
+  // the camera starts where the video's camera was: beside the pitch for a side-on clip (on the same side),
   // behind the bowler or in front otherwise
-  const open = right ? -1 : 1;
+  const open = videoSide(result);
   const base = result.view.view === "side_on" ? 90 * open : result.view.view === "front_on" ? 180 : 0;
   const shot = (az: number, el: number, dist: number, drift = 0): Shot => ({ az, el, dist, drift });
   const slow = (a: number, b: number, rate: number) => Math.max(0.9, (realS(a, b) / rate) * 1.35);   // longer, because it eases in and out

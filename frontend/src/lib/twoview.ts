@@ -3,6 +3,7 @@ import { coach } from "../engine/coaching";
 import { MARGIN, rate } from "../engine/metrics";
 import { backHealth, summary } from "../engine/insights";
 import { SLOWMO_CHOICES } from "../engine/common";
+import { armInDoubt, holdForArm } from "./shown";
 
 /**
  * Two cameras, one ball: a side-on clip and a clip from behind (or in front of) the bowler of the same delivery,
@@ -422,6 +423,7 @@ export interface TwoView {
   backFrom: Record<string, Camera | "both" | null>;   // the camera each back-health check was measured on
   same: SameBall;
   sync: Sync;                                  // how the two clips are lined up in time
+  armOpen: Camera[];                           // the clips whose bowling arm is still a question: nothing of theirs is rated, and there is no score
   speed: SpeedFix | null;                      // one clip's clip speed looks wrong (its time runs a whole number of times off)
 }
 
@@ -429,6 +431,8 @@ export interface TwoView {
  * back-health screen with every check made on the camera that sees it. */
 export function twoView(side: AnalysisResult, rear: AnalysisResult, player: Pick<Player, "age_group" | "style"> | null,
   original?: { side: AnalysisResult; rear: AnalysisResult }, sync?: Sync, carried?: SharedContacts, speed?: SpeedFix | null): TwoView {
+  const armOpen: Camera[] = [...(armInDoubt(side) ? ["side" as const] : []), ...(armInDoubt(rear) ? ["rear" as const] : [])];
+  side = holdForArm(side); rear = holdForArm(rear);
   const rows = fuseMetrics(side, rear);
   // a value read at a contact carried from the other camera is measured, but a red flag needs that contact confirmed on
   // its own clip: such a "risk" reads as "watch" (the contact can be a frame out, and the back knee reads a little low)
@@ -453,7 +457,9 @@ export function twoView(side: AnalysisResult, rear: AnalysisResult, player: Pick
   // timing precision follows the slower camera's distinct frame rate
   const fps = Math.min(distinctFps(side), distinctFps(rear));
   const c = coach(metrics as unknown as Parameters<typeof coach>[0], "two_cameras", fps);
-  const coachingIn = { score: c.score, grade: c.grade, priorities: c.priorities as unknown as Priority[], strengths: c.strengths };
+  // (one score over both cameras needs both: with a clip held back it would be the other one's alone)
+  const score = armOpen.length ? null : c.score, grade = armOpen.length ? null : c.grade;
+  const coachingIn = { score, grade, priorities: c.priorities as unknown as Priority[], strengths: c.strengths };
   const ins = { coaching: coachingIn, view: { view: "two_cameras" }, fps_real: fps, metrics };
   const pl = player ? { age_group: player.age_group, style: player.style } : null;
   const back = backHealth(ins as unknown as Parameters<typeof backHealth>[0], pl) as Insights["back_health"];
@@ -487,7 +493,8 @@ export function twoView(side: AnalysisResult, rear: AnalysisResult, player: Pick
   const sum = summary(ins as unknown as Parameters<typeof summary>[0], pl) as Insights["summary"];
   // both cameras are already here: what's left to unlock is the frame rate
   sum.unlock = fps < 90 ? ["Use slow motion (120–240 fps) on both phones to time release and foot contacts precisely."] : [];
-  return { rows, score: c.score, grade: c.grade, priorities: coachingIn.priorities, strengths: c.strengths, summary: sum, back, backFrom,
+  if (armOpen.length) sum.headline = "Which arm bowls has to be confirmed first; there is no score until then.";
+  return { rows, score, grade, armOpen, priorities: coachingIn.priorities, strengths: c.strengths, summary: sum, back, backFrom,
     // the same-ball check compares what each camera found by itself, before any contact was carried across
     same: sameBall(original?.side ?? side, original?.rear ?? rear),
     sync: sync ?? syncOffset(original?.side ?? side, original?.rear ?? rear),

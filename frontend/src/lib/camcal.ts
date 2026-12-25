@@ -156,7 +156,7 @@ export function solveCameraPoints(marks: { world: V3; px: Pt }[], w: number, h: 
   if (spanX < 0.2) {
     // only the line of the stumps is marked (the foot and top of a stump at each end): enough for a camera held level
     const ys = world.map((p) => p[1]);
-    if (Math.max(...ys) - Math.min(...ys) > 0.5 && world.filter((p) => p[1] > 0.5).length >= 2) return solveLevelCamera(marks, w, h, start);
+    if (Math.max(...ys) - Math.min(...ys) > 0.5 && world.filter((p) => p[1] > 0.5).length >= 2) { const c = solveLevelCamera(marks, w, h, start); return isCamera(c) ? nearlyLevel(c, marks) : c; }
     return { reason: "spread", text: "Mark points on both sides of the pitch as well as both ends." };
   }
   const cu = marks.reduce((s, m) => s + m.px[0], 0) / marks.length, cv = marks.reduce((s, m) => s + m.px[1], 0) / marks.length;
@@ -268,6 +268,34 @@ export function solveLevelCamera(marks: { world: V3; px: Pt }[], w: number, h: n
   const cam: Camera = { f: c.f, R: c.R, t: c.t, w, h, pos: c.pos, rms: Math.sqrt(best.cost / marks.length), worst, marks: marks.length };
   if (!Number.isFinite(cam.rms)) return { reason: "fit", text: "Those marks do not fit a camera." };
   return cam;
+}
+
+/** How far from level a phone or a tripod head is usually left standing, degrees (one standard deviation). */
+const ROLL_SD = 2;
+/**
+ * The camera from the two stumps alone, let lean a little. Held dead level, a phone two or three degrees over has its
+ * lean read as the far wicket standing to one side, and a straight ball was then said to swing (simulated straight
+ * balls, 3 degrees of lean: 62 of 120; let lean, a handful). The stumps are upright, so their own slope in the picture
+ * says how far the camera leans; it is still held near level, because four taps cannot say so exactly.
+ */
+function nearlyLevel(c0: Camera, marks: { world: V3; px: Pt }[]): Camera {
+  const { w, h } = c0, r0 = rotVec(c0.R);
+  const at = (q: number[]) => {
+    const R = rodrigues([q[1], q[2], q[3]]), p: V3 = [q[4], q[5], q[6]];
+    const t: V3 = [-(R[0] * p[0] + R[1] * p[1] + R[2] * p[2]), -(R[3] * p[0] + R[4] * p[1] + R[5] * p[2]), -(R[6] * p[0] + R[7] * p[1] + R[8] * p[2])];
+    return { f: Math.exp(q[0]), R, t, w, h, pos: p };
+  };
+  const resid = (q: number[]) => {
+    const c = at(q), out: number[] = [];
+    for (const m of marks) { const p = project(c, m.world); if (p) out.push(p[0] - m.px[0], p[1] - m.px[1]); else out.push(1e4, 1e4); }
+    out.push((Math.asin(Math.max(-1, Math.min(1, c.R[1]))) * 180) / Math.PI / ROLL_SD);
+    return out;
+  };
+  const fit = levenbergMarquardt(resid, [Math.log(c0.f), ...r0, ...c0.pos], [1e-4, 1e-5, 1e-5, 1e-5, 1e-3, 1e-3, 1e-3], 100), c = at(fit.x), r = resid(fit.x);
+  let ss = 0, worst = 0;
+  for (let i = 0; i < marks.length; i++) { const e = Math.hypot(r[2 * i], r[2 * i + 1]); ss += e * e; worst = Math.max(worst, e); }
+  const rms = Math.sqrt(ss / marks.length);
+  return Number.isFinite(rms) && c.pos[1] > 0.05 && rms <= c0.rms + 0.5 ? { ...c0, ...c, rms, worst } : c0;
 }
 
 export const isCamera = (c: Camera | CameraProblem | null | undefined): c is Camera => !!c && "f" in c;

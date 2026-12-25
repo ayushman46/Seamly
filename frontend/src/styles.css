@@ -622,6 +622,9 @@ input[type="checkbox"] { accent-color: var(--c-accent); width: 16px; height: 16p
 .back-link:hover { color: var(--c-text); }
 .an-title { font-family: var(--font-display); font-size: clamp(22px, 2.6vw, 30px); line-height: 1.15; letter-spacing: -0.03em; margin: 6px 0 10px; overflow-wrap: anywhere; }
 .an-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.an-chips button.chip svg { color: inherit; opacity: 0.7; }
+.arm-pick, .bio-arm { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; color: var(--c-text-2); }
+.arm-pick { margin-top: 8px; }
 .an-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .an-actions select.input { height: 38px; width: 200px; font-size: var(--fs-sm); }
 .an-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 18px; }

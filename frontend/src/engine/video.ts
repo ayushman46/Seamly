@@ -22,59 +22,112 @@ export interface VideoInfo {
   frameDiff: Map<number, number>;   // frame -> mean abs grey diff to the previous frame (where measured)
 }
 
+/** How frame numbers are matched to pictures, kept with each analysis (video.reader). 2: counted from the first picture on
+ * the player's clock. An analysis without it was read as if that were always at 0; a file whose video starts later (after
+ * its sound, or with no edit list to say where it starts) has its saved frame numbers some frames off under the new
+ * reading, so such an analysis is opened the way it was made (`FrameSource.open`). */
+export const READER = 2;
+
 export const videoInfoDict = (v: VideoInfo) => ({
   width: v.width, height: v.height, fps: Math.round(v.fps * 1000) / 1000, frame_count: v.frameCount,
-  duration: Math.round(v.duration * 1000) / 1000, shots: v.shots.map((s) => ({ start: s.start, end: s.end })),
+  duration: Math.round(v.duration * 1000) / 1000, shots: v.shots.map((s) => ({ start: s.start, end: s.end })), reader: READER,
 });
 
+/** The times a file's pictures show at, counted from the first of them, and when that one shows on the player's clock.
+ * `cts`: the samples' own times. `edit`: the track's edit list, when it has one: `start`, the sample time playing starts
+ * from, after `empty` seconds with no picture. */
+export function pictureTimes(cts: number[], edit: { start: number; empty: number } | null): { times: number[]; t0: number } {
+  let ts = [...cts].sort((a, b) => a - b);
+  if (edit) {
+    // a clip trimmed without re-encoding still holds the frames before the cut, which are never shown: they are left
+    // out, or every seek beside a skipped frame lands on its neighbour
+    const from = edit.start - edit.empty, step = ts.length > 2 ? median(ts.slice(1).map((t, i) => t - ts[i])) : 0;
+    const kept = ts.map((t) => t - from).filter((t) => t > edit.empty - 0.5 * step);
+    if (kept.length >= 3) ts = kept;
+    else return { times: ts.map((t) => t - ts[0]), t0: 0 };
+  }
+  // (with no edit list the samples' times are the player's: with B-frames the first picture is then a frame or two in)
+  return { times: ts.map((t) => t - ts[0]), t0: Math.max(0, ts[0]) };
+}
+
+type Sample = { cts: number; dts: number; timescale: number; moof_number?: number };
+type Moof = { trafs?: { tfhd?: { track_id?: number }; tfdt?: { baseMediaDecodeTime?: number } }[] };
+/** The samples' own times (s) in a file whose frames are listed piece by piece. Each piece says when it starts, and the
+ * player goes by that; mp4box takes it from the first piece only and adds up the frames' durations from there, which in a
+ * screen recording, where the pieces do not join exactly, drifted 0.26 s (16 pictures) from what is on screen.
+ * `moofs`: the pieces, in file order; a sample's `moof_number` counts them from 1. */
+export function sampleSeconds(samples: Sample[], moofs: Moof[], track: number): number[] {
+  const late = new Map<number, number>();   // piece -> how much later it starts than the added-up durations say
+  for (const s of samples) {
+    if (!s.moof_number || late.has(s.moof_number)) continue;
+    const at = moofs[s.moof_number - 1]?.trafs?.find((t) => t.tfhd?.track_id === track)?.tfdt?.baseMediaDecodeTime;
+    // (a piece that does not say goes on from the one before it)
+    late.set(s.moof_number, at === undefined ? late.get(s.moof_number - 1) ?? 0 : at - s.dts);
+  }
+  return samples.map((s) => (s.cts + (late.get(s.moof_number ?? 0) ?? 0)) / s.timescale);
+}
+
+// listed: an edit list says where the picture starts; plain: the times as the first reader took them, the frames before a cut counted too
+type Read = { times: number[]; t0: number; listed: boolean; plain: number[] };
+
 /** Presentation times of the video track's samples, from the container (MP4/MOV only). */
-async function sampleTimes(file: Blob): Promise<number[] | null> {
+async function sampleTimes(file: Blob): Promise<Read | null> {
   try {
     const mod = await import("mp4box");
     const MP4Box = (mod.default ?? mod) as unknown as {
       createFile(): {
-        onReady?: (info: { tracks: { id: number; type?: string; video?: unknown; timescale: number; nb_samples: number }[] }) => void;
+        onReady?: (info: { isFragmented?: boolean; tracks: { id: number; type?: string; video?: unknown; timescale: number; nb_samples: number }[] }) => void;
         onError?: (e: unknown) => void;
-        onSamples?: (id: number, user: unknown, samples: { cts: number; timescale: number }[]) => void;
+        onSamples?: (id: number, user: unknown, samples: Sample[]) => void;
         appendBuffer(b: ArrayBuffer & { fileStart?: number }): number;
         setExtractionOptions(id: number, user: unknown, opts: { nbSamples: number }): void;
         start(): void;
         flush(): void;
-        getTrackById?(id: number): { samples?: { cts: number; timescale: number }[] };
-        getTrackSamplesInfo?(id: number): { cts: number; timescale: number }[];
+        getTrackById?(id: number): { samples?: Sample[] };
+        getTrackSamplesInfo?(id: number): Sample[];
       };
     };
     const mp = MP4Box.createFile();
-    return await new Promise<number[] | null>((resolve) => {
+    return await new Promise<Read | null>((resolve) => {
       let done = false;
       mp.onError = () => { if (!done) { done = true; resolve(null); } };
-      mp.onReady = (info) => {
+      // A fragmented file (screen recorders, browsers, many downloads) has no sample table in moov: its frames are listed
+      // piece by piece through the file, and only those in the part read so far are known when moov is parsed. Such a file
+      // is read to its end first (a 17 s clip was cut to its first 8.3 s, and the delivery was in the rest).
+      let answer = () => { if (!done) { done = true; resolve(null); } };
+      mp.onReady = (info) => { answer = () => {
+        if (done) return;
         const tr = info.tracks.find((t) => t.video || t.type === "video");
         if (!tr) { done = true; resolve(null); return; }
         // the sample table is in moov: read cts of every sample without extracting data
         const samples = mp.getTrackSamplesInfo?.(tr.id) ?? mp.getTrackById?.(tr.id)?.samples;
         if (samples && samples.length) {
-          const ts = samples.map((s) => s.cts / s.timescale).sort((a, b) => a - b);
+          const edits = (mp.getTrackById?.(tr.id) as { edts?: { elst?: { entries?: { media_time: number; segment_duration: number }[] } } } | undefined)?.edts?.elst?.entries ?? [];
+          const clock = (mp as unknown as { moov?: { mvhd?: { timescale?: number } } }).moov?.mvhd?.timescale || 1000;
+          let empty = 0, start: number | null = null;
+          for (const e of edits) { if (e.media_time === -1 || e.media_time === 0xffffffff) empty += e.segment_duration / clock; else { start = e.media_time / tr.timescale; break; } }
           done = true;
-          resolve(ts.map((t) => t - ts[0]));
+          const cts = sampleSeconds(samples, (mp as unknown as { moofs?: Moof[] }).moofs ?? [], tr.id);
+          // (`plain` stays as the first reader had it, drift and all: saved frame numbers were made with it)
+          resolve({ ...pictureTimes(cts, start === null ? null : { start, empty }), listed: start !== null, plain: pictureTimes(samples.map((s) => s.cts / s.timescale), null).times });
         } else {
           done = true;
           resolve(null);
         }
-      };
+      }; if (!info.isFragmented) answer(); };
       // feed the file in chunks until the sample table (moov) is parsed: phone clips can be hundreds of MB, and
       // mp4box tells us where to continue (it jumps over the media data when moov is at the end)
       (async () => {
         const CHUNK = 4 << 20;
         let pos = 0, steps = 0;
-        while (!done && pos < file.size && steps++ < 200) {
+        while (!done && pos < file.size && steps++ < 1000) {
           const buf = (await file.slice(pos, Math.min(file.size, pos + CHUNK)).arrayBuffer()) as ArrayBuffer & { fileStart?: number };
           buf.fileStart = pos;
           const next = mp.appendBuffer(buf);
           pos = typeof next === "number" && next > pos ? next : pos + buf.byteLength;
         }
         if (!done) mp.flush();
-        setTimeout(() => { if (!done) { done = true; resolve(null); } }, 50);
+        setTimeout(() => answer(), 50);
       })().catch(() => { if (!done) { done = true; resolve(null); } });
       setTimeout(() => { if (!done) { done = true; resolve(null); } }, 15000);
     });
@@ -106,13 +159,35 @@ function measureFps(v: HTMLVideoElement): Promise<number | null> {
   });
 }
 
+type RvfcVideo = HTMLVideoElement & { requestVideoFrameCallback?: (cb: (now: number, md: { mediaTime: number }) => void) => number };
+
+/** When to stop putting wrong pictures right, so that a file the browser cannot be brought to show costs seconds, not
+ * minutes: after three failures in a row, or 30 s in all, frames are only checked. And ten wrong ones in a row are not ten
+ * wrong pictures but a clock that cannot be compared: nothing is checked any more, and those ten are not held against the file. */
+export class SettleRules {
+  repair = true;
+  private failed = 0;
+  private spent = 0;
+  private run: number[] = [];
+  right() { this.failed = 0; this.run = []; }
+  repaired(ok: boolean, ms: number) {
+    this.spent += ms;
+    if (ok) this.right(); else this.failed++;
+    if (this.failed >= 3 || this.spent > 30000) this.repair = false;
+  }
+  /** Frame i is not the one on screen. Returns the frames to forget about when the check itself is no use here. */
+  wrong(i: number): number[] | null { this.run.push(i); return this.run.length >= 10 ? this.run : null; }
+}
+
 export class FrameSource {
   readonly video: HTMLVideoElement;
   readonly url: string;
   info!: VideoInfo;
+  private t0 = 0;        // when the first frame shows, on the player's clock
   private constructor(video: HTMLVideoElement, url: string) { this.video = video; this.url = url; }
 
-  static async open(file: Blob, maxSeconds: number): Promise<FrameSource> {
+  /** `reader`: for the video of a saved analysis, the one its frame numbers were made with (`result.video.reader`). */
+  static async open(file: Blob, maxSeconds: number, reader: number | undefined = READER): Promise<FrameSource> {
     const url = URL.createObjectURL(file);
     const v = document.createElement("video");
     v.muted = true; v.playsInline = true; v.preload = "auto";
@@ -165,13 +240,20 @@ export class FrameSource {
       fail(e);
     }
     const fs = new FrameSource(v, url);
-    let ts = await sampleTimes(file);
+    const read = await sampleTimes(file);
+    const old = !(reader >= 2);
+    let ts = (old ? read?.plain : read?.times) ?? null;
+    fs.t0 = old ? 0 : read?.t0 ?? 0;
     let fps: number;
     if (ts && ts.length >= 3) {
       const d = ts.slice(1).map((t, i) => t - ts![i]).filter((x) => x > 0);
       fps = d.length ? 1 / median(d) : 30;
       // drop samples past the playable duration (edit lists can trim the end)
-      ts = ts.filter((t) => t < v.duration + 0.5 / fps);
+      ts = ts.filter((t) => t + fs.t0 < v.duration + 0.5 / fps);
+      // Where a browser has been seen to land on a neighbouring picture: beside a skipped stretch, and in a file with no
+      // edit list whose first picture is not at 0.
+      const at = ts, step = 1 / fps;
+      if (!old && ((!read!.listed && fs.t0 > 0) || at.some((x, i) => i > 0 && x - at[i - 1] > 1.5 * step))) fs.watch();
     } else {
       fps = (await measureFps(v)) ?? 30;
       fps = snapFps(fps);
@@ -184,16 +266,17 @@ export class FrameSource {
     return fs;
   }
 
-  /** Show frame i (seek to the middle of its display interval). */
   /** Called while the analysis waits for a hidden tab to become visible again (true) and when it resumes (false). */
   onHidden: ((paused: boolean) => void) | null = null;
 
   /** How long has gone on fetching frames (ms) and how many, since the page loaded: for finding where the time goes. */
   static seekMs = 0;
   static seekN = 0;
-  async seek(i: number): Promise<void> {
+  /** Show frame i (seek to the middle of its display interval). False when the picture on screen is known to be another
+   * one: the browser would not show this frame (also kept in `notShown`). */
+  async seek(i: number): Promise<boolean> {
     const tSeek = performance.now();
-    try { await this.seekTo(i); } finally { FrameSource.seekMs += performance.now() - tSeek; FrameSource.seekN++; }
+    try { await this.seekTo(i); return !this.notShown.has(i); } finally { FrameSource.seekMs += performance.now() - tSeek; FrameSource.seekN++; }
   }
   private async seekTo(i: number): Promise<void> {
     // Browsers throttle or suspend video decoding in background tabs, and a frame drawn there can be stale: wait
@@ -208,7 +291,7 @@ export class FrameSource {
     }
     const v = this.video, ts = this.info.timestamps;
     const next = i + 1 < ts.length ? ts[i + 1] : ts[i] + 1 / this.info.fps;
-    const t = Math.min(v.duration - 1e-3, (ts[i] + next) / 2);
+    const t = Math.min(v.duration - 1e-3, this.t0 + (ts[i] + next) / 2);
     const half = 0.5 * (next - ts[i]);
     if (!v.paused) v.pause();
     if (Math.abs(v.currentTime - t) < 1e-6 && v.readyState >= 2) return;
@@ -224,10 +307,78 @@ export class FrameSource {
       if (v.paused && Math.abs(v.currentTime - t) <= half) break;
       v.pause();
     }
+    if (this.checking) await this.settle(i, this.t0 + ts[i], t);
     // Safari can still paint the previous frame right after "seeked": wait (briefly) until the new one is presented.
     // Chrome and Firefox draw the seeked frame already.
     const rvfc = (v as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }).requestVideoFrameCallback;
     if (rvfc && IS_SAFARI) await new Promise<void>((r) => { rvfc.call(v, () => r()); setTimeout(r, 80); });
+  }
+
+  /** Frames asked for that the browser would not show: what was drawn for them is a neighbouring picture. */
+  readonly notShown = new Set<number>();
+  private checking = false;   // is the picture on screen compared with the one asked for?
+  private shown = -1;         // the presentation time of the picture last put on screen
+  private rules = new SettleRules();
+  private watch() {
+    const v = this.video as RvfcVideo;
+    if (!v.requestVideoFrameCallback) return;
+    this.checking = true;
+    const cb = (_: number, md: { mediaTime: number }) => { this.shown = md.mediaTime; v.requestVideoFrameCallback!(cb); };
+    v.requestVideoFrameCallback(cb);
+  }
+  /** A browser can go on showing the picture from before (or after) a skipped stretch when it is asked for one beside it:
+   * check which picture is on screen, and when it is another one, play up to the right one. When that fails (a phone in
+   * low-power mode refuses to play), the video goes back to where the seek left it, a neighbouring picture and not one
+   * from a quarter of a second before, and the frame is noted as not shown. */
+  private async settle(i: number, want: number, t: number) {
+    const tol = 0.4 / this.info.fps, there = () => Math.abs(this.shown - want) <= tol;
+    this.notShown.delete(i);
+    for (const t1 = performance.now(); !there() && performance.now() - t1 < 40;) await new Promise((r) => setTimeout(r, 4));
+    if (there()) { this.rules.right(); return; }
+    if (this.rules.repair) {
+      const t1 = performance.now(), fps = this.info.fps;
+      // Playing on from here cannot come to a picture that is already past, as at the end of each group of frames in a file
+      // with B-frames and no edit list: that starts a few frames before it straight away. At about 15 frames a second, but
+      // never slower than a quarter speed; a second, longer try goes at a quarter speed.
+      const ok = (this.shown < want && await this.playTo(want, 0, tol, 0.25))
+        || await this.playTo(want, Math.max(0.1, 3 / fps), tol, Math.min(1, Math.max(0.25, 15 / fps))) || await this.playTo(want, 0.25, tol, 0.25);
+      this.rules.repaired(ok, performance.now() - t1);
+      if (ok) return;
+      await this.goTo(t);
+    }
+    this.notShown.add(i);
+    const drop = this.rules.wrong(i);
+    if (drop) { this.checking = false; for (const f of drop) this.notShown.delete(f); }
+  }
+  private goTo(t: number): Promise<void> {
+    const v = this.video;
+    return new Promise((r) => { v.addEventListener("seeked", () => r(), { once: true }); setTimeout(r, 1500); v.currentTime = t; });
+  }
+  /** Play at `rate`, from `back` seconds before it (0: from here), until the picture that shows at `want` is on screen. */
+  private async playTo(want: number, back: number, tol: number, rate: number): Promise<boolean> {
+    const v = this.video as RvfcVideo;
+    if (back) {
+      await this.goTo(Math.max(0, want - back));
+      // (beside a skipped stretch, going back into it can itself bring up the picture asked for: it is not shown again then)
+      for (const t1 = performance.now(); performance.now() - t1 < 40;) {
+        if (Math.abs(this.shown - want) <= tol) return true;
+        await new Promise((r) => setTimeout(r, 4));
+      }
+    }
+    return new Promise<boolean>((res) => {
+      let done = false, past = 0, before = !back;   // (after going back, the first picture reported can still be the one from before)
+      const end = (ok: boolean) => { if (!done) { done = true; v.pause(); v.playbackRate = 1; res(ok); } };
+      const cb = (_: number, md: { mediaTime: number }) => {
+        if (done) return;
+        this.shown = md.mediaTime;
+        if (md.mediaTime < want - tol) before = true;
+        if (Math.abs(md.mediaTime - want) <= tol) end(true); else if (md.mediaTime > want + tol && (before || ++past > 2)) end(false); else v.requestVideoFrameCallback!(cb);
+      };
+      v.requestVideoFrameCallback!(cb);
+      v.playbackRate = rate;
+      v.play().catch(() => end(false));
+      setTimeout(() => end(false), 1500 + 4000 * back);
+    });
   }
 
   close() {

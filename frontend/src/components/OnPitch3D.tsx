@@ -100,7 +100,7 @@ export default function OnPitch3D({ id, result, meta, name, others, onClose, onM
     setShifts(undefined);
     (async () => {
       const blob = await (await fetch(api.videoUrl(id))).blob();
-      const fs = await FrameSource.open(blob, 1e9);
+      const fs = await FrameSource.open(blob, 1e9, result.video.reader ?? 1);
       opened = fs;
       const w = rec.w, h = rec.h;
       const c = document.createElement("canvas"); c.width = w; c.height = h;

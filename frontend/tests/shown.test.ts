@@ -1,6 +1,6 @@
 /** What the result page says about a reading (lib/shown.ts): one verdict everywhere, honest camera and frame lines. */
 import { describe, expect, it } from "vitest";
-import { backHealthLine, cameraLine, closeShown, frameReading, notDelivery, refilmAdvice, shownRating, shownTips } from "../src/lib/shown";
+import { armInDoubt, backHealthLine, cameraLine, closeShown, frameReading, holdForArm, notDelivery, refilmAdvice, shownRating, shownTips } from "../src/lib/shown";
 import { concerns } from "../src/lib/sanity";
 import { calloutsAt } from "../src/lib/biomech";
 import { summarise } from "../src/engine/progress";
@@ -95,9 +95,9 @@ describe("back-health line", () => {
 });
 
 describe("camera line and capture tips", () => {
-  it("states the timing error on an evenly timed clip with both landings found", () => {
-    expect(cameraLine(synth())).toBe("50 fps: timings ±20 ms. Slow motion (120–240 fps) is far more precise.");
-    expect(cameraLine(synth({ fps_real: 240 }))).toBe("240 fps: timings ±4 ms.");
+  it("states the length of a frame, not a timing error, on an evenly timed clip with both landings found", () => {
+    expect(cameraLine(synth())).toBe("50 fps: one frame is 20 ms. Slow motion (120–240 fps) is far more precise.");
+    expect(cameraLine(synth({ fps_real: 240 }))).toBe("240 fps: one frame is 4 ms.");
   });
   it("says the video skipped frames, with no ±, when frames were put back", () => {
     const line = cameraLine(synth({ fps_real: 25, gap_fill: { put_back: 9, step: 0.04 } }));
@@ -164,5 +164,39 @@ describe("a clip that is not a delivery", () => {
     const cs = concerns(bare(synth()));
     expect(cs.map((x) => [x.level, x.key])).toEqual([["block", "not_delivery"]]);
     expect(cs[0].text).toMatch(/^This does not look like a bowling delivery/);
+  });
+});
+
+describe("the bowling arm in doubt", () => {
+  const arm = (confidence: number, view = "side_on", more = {}) => synth({ view: { view }, bowling_arm: { arm: "right", confidence, source: "auto", ...more } });
+  it("asks below one half, and at a 3-to-1 split from behind or in front", () => {
+    expect(armInDoubt(arm(0.49))).toBe(true); expect(armInDoubt(arm(0.5))).toBe(false);
+    expect(armInDoubt(arm(0.5, "behind"))).toBe(true); expect(armInDoubt(arm(0.7, "front_on"))).toBe(false);
+  });
+  it("takes the engine's own word when it gave one, and the user's over both", () => {
+    expect(armInDoubt(arm(0.9, "side_on", { in_doubt: true }))).toBe(true);
+    expect(armInDoubt(arm(0.2, "side_on", { in_doubt: false }))).toBe(false);
+    expect(armInDoubt(arm(0.1, "behind", { in_doubt: true, source: "user" }))).toBe(false);
+  });
+  it("rates, scores and advises nothing until it is settled, and keeps the readings", () => {
+    const sure = arm(0.9), open = arm(0.2);
+    for (const r of [sure, open]) Object.assign(r.coaching, { score: 82, grade: "Strong", strengths: ["Tall release"], priorities: [prio("a")], all_issues: [prio("a")], close: [closeItem("x")] });
+    expect(holdForArm(sure)).toBe(sure);
+    const h = holdForArm(open);
+    expect(h.coaching).toMatchObject({ score: null, grade: null, strengths: [], priorities: [], all_issues: [], close: [] });
+    expect(h.metrics[0]).toMatchObject({ value: 112.7, rating: "unrated", reliability: "estimate" });
+    expect(open.coaching.score).toBe(82);   // (a copy: the engine's own result is left alone)
+    const s = summarise(h);
+    expect(s.score).toBeNull();
+  });
+});
+
+describe("a reading at one frame, when the camera or the arm is not sure", () => {
+  const base = (over: object) => ({ series: { trunk_angle_2d: [4] }, frames: { start: 0, end: 1 }, events: {}, metrics: [], looks_like_delivery: true,
+    bowling_arm: { arm: "right", confidence: 0.9 }, view: { view: "behind" }, ...over }) as unknown as Parameters<typeof frameReading>[0];
+  it("is plain from behind with a sure arm, and approximate on an angled view or a doubtful arm", () => {
+    expect(frameReading(base({}), "trunk_angle_2d", 0)?.approx).toBe(false);
+    expect(frameReading(base({ view: { view: "behind", oblique: true } }), "trunk_angle_2d", 0)?.approx).toBe(true);
+    expect(frameReading(base({ bowling_arm: { arm: "left", confidence: 0.3, in_doubt: true } }), "trunk_angle_2d", 0)?.approx).toBe(true);
   });
 });

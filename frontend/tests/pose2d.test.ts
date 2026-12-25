@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FIXTURES, loadFixture } from "./fixtures";
 import {
-  akima1d, assemble, bodyHeightPx, butter, filtfilt, fixSwaps, hampel, interpolateGaps, npInterp, smoothKeypoints,
+  akima1d, assemble, bodyHeightPx, butter, filtfilt, fixSwaps, hampel, interpolateGaps, npInterp, smoothKeypoints, SWAP, wristMisread,
   uniformFilter1dScipy,
 } from "../src/engine/pose2d";
 import { npPercentile, unwrap } from "../src/engine/events";
@@ -192,5 +192,82 @@ describe("fixSwaps: a flicker is fixed, limbs that really cross are left alone",
     const [err, both] = wristError(good);
     expect(err).toBeLessThan(0.2);                   // torso lengths
     expect(both).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("fixSwaps: the shoulders cannot be turned against the hips", () => {
+  // seen from in front and leaning over: the shoulders (left one on the right of the picture) stand well to one side of
+  // the hips, so both labellings hang about as far from them. The left arm is up and the right down, and at frame 8 the
+  // other way round, as in a delivery filmed at a low frame rate: exchanging the arms is the smoother path.
+  const T = 24, turn = 8;
+  const pose = (t: number, flicker = false): number[][] => {
+    const k = Array.from({ length: 17 }, () => [200, 60]);
+    const [l, r] = flicker ? [6, 5] : [5, 6], up = t < turn ? 1 : -1;
+    k[l] = [335, 100]; k[r] = [265, 100]; k[l + 2] = [335, 100 - 90 * up]; k[r + 2] = [265, 100 + 90 * up]; k[l + 4] = [335, 100 - 180 * up]; k[r + 4] = [265, 100 + 180 * up];
+    k[11] = [225, 230]; k[12] = [175, 230]; k[13] = [225, 310]; k[14] = [175, 310]; k[15] = [225, 390]; k[16] = [175, 390];
+    return k;
+  };
+  const conf = Array.from({ length: T }, () => Array(17).fill(0.9) as number[]);
+  const run = (kp: number[][][], cross: boolean) => { const was = SWAP.cross; SWAP.cross = cross; try { return fixSwaps(kp, conf, 0.25, true); } finally { SWAP.cross = was; } };
+
+  it("leaves arms alone that were read the same way round as the hips", () => {
+    const kp = Array.from({ length: T }, (_, t) => pose(t));
+    const old = run(kp, false)[0], now = run(kp, true)[0];
+    expect(old.slice(0, turn).every((f) => f[5][0] === 265)).toBe(true);   // without the check: exchanged
+    expect(now).toEqual(kp);
+  });
+
+  it("still puts back a real flicker, where the detector turned the shoulders against the hips", () => {
+    const kp = Array.from({ length: T }, (_, t) => pose(20, t === 12 || t === 13));
+    const out = run(kp, true)[0];
+    out.forEach((f) => { expect(f[5]).toEqual([335, 100]); expect(f[9]).toEqual([335, 280]); });
+  });
+});
+
+describe("wristMisread: a forearm whose wrist is not believed", () => {
+  // right-arm bowler from behind, trunk 100 px, forearms 50 px; the release is frame 10 of 30, 30 frames a second
+  const T = 30, BR = 10, FPS = 30;
+  const pose = (): number[][] => {
+    const k = Array.from({ length: 17 }, () => [200, 40]);
+    k[5] = [170, 100]; k[7] = [165, 150]; k[9] = [160, 199.7]; k[6] = [230, 100]; k[8] = [235, 150]; k[10] = [240, 199.7];
+    k[11] = [180, 200]; k[12] = [220, 200]; k[13] = [180, 280]; k[14] = [220, 280]; k[15] = [180, 360]; k[16] = [220, 360];
+    return k;
+  };
+  const clip = () => Array.from({ length: T }, pose), conf = () => Array.from({ length: T }, () => Array(17).fill(0.9) as number[]);
+  const at = (v: boolean[]) => v.flatMap((x, t) => (x ? [t] : []));
+  const run = (kp: number[][][], kc: number[][], drawn = kp) => { const m = wristMisread(kp, drawn, kc, 1, BR, FPS); return [at(m.other), at(m.bowling)]; };
+
+  it("marks nothing on arms read right, however unsure", () => {
+    expect(run(clip(), conf())).toEqual([[], []]);
+    expect(run(clip(), conf().map((c) => c.map(() => 0.56)))).toEqual([[], []]);
+  });
+
+  it("marks the bowling wrist read on the other hand, just after the release only, and only when it is the less sure", () => {
+    const kp = clip(), kc = conf();
+    for (let t = 4; t < 25; t++) { kp[t][10] = [163, 195]; kc[t][10] = 0.7; }
+    expect(run(kp, kc)).toEqual([[], [11, 12, 13, 14, 15, 16]]);   // up to 0.2 s after it
+    for (let t = 4; t < 25; t++) kc[t][10] = 0.85;
+    expect(run(kp, kc)).toEqual([[], []]);
+  });
+
+  it("marks a wrist drawn far from where it was read", () => {
+    const kp = clip(), drawn = clip();
+    drawn[5][9] = [160, 160]; drawn[6][9] = [160, 170];   // 40 and 30 px off: over and under 0.7 of a 50 px forearm
+    expect(run(kp, conf(), drawn)).toEqual([[5], []]);
+  });
+
+  it("marks a wrist that jumps away for one frame, not the neighbour it makes jump, and not one the model is sure of", () => {
+    const kp = clip(), kc = conf();
+    kp[20][10] = [350, 120]; kc[20][10] = 0.6;
+    expect(run(kp, kc)).toEqual([[], [20]]);
+    kc[20][10] = 0.95;
+    expect(run(kp, kc)).toEqual([[], []]);
+  });
+
+  it("marks both forearms when the wrists alone were exchanged", () => {
+    const kp = clip();
+    [kp[22][9], kp[22][10]] = [kp[22][10], kp[22][9]];
+    const [other, bowling] = run(kp, conf());
+    expect(other).toContain(22); expect(bowling).toContain(22);
   });
 });

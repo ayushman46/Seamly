@@ -44,15 +44,17 @@ export function Verdict({ result, ins, pace, armPending = false, onJump, onPlan,
   const slow = distinctFps(result) < 90;
   // a clip the engine judged not to be a delivery: no next step, no plan, no strengths, no back-health line
   const notDel = notDelivery(result);
+  // nor while the bowling arm is in question: every one of them depends on it
+  const quiet = notDel || armPending;
   return (
     <section className="card verdict" aria-labelledby="verdict-title">
-      <ScoreRing score={c.score} grade={c.grade} />
+      <ScoreRing score={armPending ? null : c.score} grade={armPending ? null : c.grade} />
       <div className="verdict-main">
         <h2 id="verdict-title" className="verdict-headline">{notDel ? "This does not look like a bowling delivery." : armPending ? "First, confirm the bowling arm." : headline}</h2>
         {notDel ? (
           <div className="verdict-fix"><div className="muted">Nothing is rated on this clip. Check the skeleton on the video is on the bowler: if it is on someone else, pick the bowler under Detection & settings, or trim the clip to one delivery.</div></div>
         ) : armPending ? (
-          <div className="verdict-fix"><div className="muted">The fix depends on which arm bowls. Answer the question above and Seamly re-measures in about a second.</div></div>
+          <div className="verdict-fix"><div className="muted">Everything here depends on which arm bowls. Answer the question above and Seamly measures it again in about a second.</div></div>
         ) : fix ? (
           <div className="verdict-fix">
             <div className="muted">{fix.what}</div>
@@ -62,19 +64,19 @@ export function Verdict({ result, ins, pace, armPending = false, onJump, onPlan,
           <div className="verdict-fix"><div className="cue">“{p0.drill.cue}”</div></div>
         ) : null}
         <div className="verdict-actions">
-          {!notDel && <button type="button" className="btn primary sm" onClick={onPlan}><ICalendar size={14} /> 2-week practice plan</button>}
-          {ev && result.events[ev] && (
+          {!quiet && <button type="button" className="btn primary sm" onClick={onPlan}><ICalendar size={14} /> 2-week practice plan</button>}
+          {!armPending && ev && result.events[ev] && (
             <button type="button" className="btn sm" onClick={() => onJump(ev)} aria-label={`Show me in the video${fix ? `: ${fix.title}` : ""}`}><IEye size={12} /> Show me</button>
           )}
-          {c.priorities.length > 0 && (
+          {!armPending && c.priorities.length > 0 && (
             <button type="button" className="btn ghost sm" onClick={onCoaching}>All coaching <IArrowRight size={13} /></button>
           )}
         </div>
       </div>
       <dl className="verdict-facts">
         {pace && <div><dt>Pace</dt><dd><b>{Math.round(pace.kmh)} km/h</b> <span className="faint">({Math.round(pace.lo)}–{Math.round(pace.hi)})</span></dd></div>}
-        {working.length > 0 && !notDel && <div><dt>{working.length > 1 ? "Strengths" : "Strength"}</dt><dd>{working.slice(0, 2).join(" · ")}</dd></div>}
-        {b && !notDel && (
+        {working.length > 0 && !quiet && <div><dt>{working.length > 1 ? "Strengths" : "Strength"}</dt><dd>{working.slice(0, 2).join(" · ")}</dd></div>}
+        {b && !quiet && (
           <div><dt>Back health</dt><dd><span className={`dot ${b.overall}`} aria-hidden="true" /> {backHealthLine(b)}</dd></div>
         )}
         <div>

@@ -340,18 +340,23 @@ export interface MetricOpts {
   spread?: number;   // how much this reading changes over one frame at its key moment (added to the typical error)
 }
 
-/** How far out each measurement was, on average, against rendered bowlers whose every angle is known (17 clips run
- * through the shipped build, docs/ACCURACY.md §9v), by camera side. Shown beside the value as "± n": the typical
- * error of the reading, not a guarantee. Only where it was measured; no entry, nothing shown. */
+/** How far out each measurement is against rendered bowlers whose every angle is known (17 clips at full quality and 15
+ * of them as a messaging app sends them), by camera side: the reading was inside it, with the one-frame term added in
+ * `metric`, on about four checks in five or more. Shown beside the value as "± n": the typical error of the reading,
+ * not a guarantee. Only where it was measured; no entry, nothing shown. (The averages alone, 4 for side-bend and
+ * for trunk lean and 3 for the ankle gap, held on 6 of 11, 15 of 20 and 8 of 12.) */
 export const MARGIN: Record<string, Partial<Record<View, number>>> = {
-  front_knee_ffc: { side_on: 8 }, front_knee_br: { side_on: 9 }, back_knee_bfc: { side_on: 2 },
-  trunk_forward_br: { side_on: 4 }, trunk_flexion_ffc_br: { side_on: 2 }, trunk_lateral_br: { behind: 4 },
-  stride_length_pct: { side_on: 3 }, release_height_pct: { side_on: 3, behind: 9 },
+  front_knee_ffc: { side_on: 8 }, front_knee_br: { side_on: 9 }, front_knee_flexion: { side_on: 9 }, back_knee_bfc: { side_on: 2 },
+  trunk_forward_br: { side_on: 5 }, trunk_flexion_ffc_br: { side_on: 2 }, trunk_lateral_br: { behind: 6 },
+  stride_length_pct: { side_on: 7 }, release_height_pct: { side_on: 3, behind: 9 },
 };
 // (the rendered clips "from behind" show the figure's chest, and the app reads them as filmed from in front: the two
 // rear figures above were measured on readings taken as front-on, so they stand for both)
-MARGIN.trunk_lateral_br!.front_on = 4;
+MARGIN.trunk_lateral_br!.front_on = 6;
 MARGIN.release_height_pct!.front_on = 9;
+
+/** Landing to release read about 21 ms long on rendered bowlers, on top of a frame of the footage. */
+export const TIMING_BIAS_MS = 21;
 
 /** Outside these a reading is not shown as measured even when the joints were read confidently: a bowler's hand at
  * release is above the head, so under 90% of height means the wrong frame, the wrong arm or a missed foot. */
@@ -661,8 +666,10 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
     for (const u of [t - 1, t + 1]) if (u >= 0 && u < x.length && Number.isFinite(x[u]) && Number.isFinite(x[t])) d = Math.max(d, Math.abs(x[u] - x[t]));
     return d;
   };
-  const timed = (m: MetricDict) => {   // a timing is good to a frame of the footage
-    if (GATES.timingMargin && m.value !== null && m.reliability === "measured") m.margin = Math.round(resMs);
+  // a timing is good to a frame of the footage and the error of finding a foot landing, which slow motion does not
+  // shrink (the figure the advice is held to, coaching.adviceMargin: the page shows one ± for one reading)
+  const timed = (m: MetricDict) => {
+    if (GATES.timingMargin && m.value !== null && m.reliability === "measured") m.margin = Math.round(TIMING_BIAS_MS + resMs);
   };
 
   // ---------------- timing ----------------
@@ -693,8 +700,9 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
   if (bfc !== null && ffc !== null && ffc > bfc) {
     metrics.push(metric("bfc_to_ffc_ms", "Back-foot to front-foot contact", between(bfc, ffc), {
       event: "bfc-ffc", source: "events", confidence: pyMin(evConf("bfc"), evConf("ffc")), decimals: 0,
-      tolerance: resMs, explain: "Duration of the delivery stride. Reported ± one frame "
-        + `(${pyFormat(resMs, 0)} ms for this footage).`,
+      tolerance: resMs, explain: "Duration of the delivery stride. " + (GATES.timingMargin
+        ? `One frame of this footage is ${pyFormat(resMs, 0)} ms, and a foot landing can be a frame or more out.`
+        : `Reported ± one frame (${pyFormat(resMs, 0)} ms for this footage).`),
       extra: timingExtra("bfc", "ffc") }));
     timed(metrics[metrics.length - 1]);
   }
@@ -869,6 +877,13 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
   // ---------------- release ----------------
   const W = c.W;
   let [relH, rhSrc, rhConf] = releaseHeight2d(c) as [number | null, string | null, number | null];
+  // the hand is at its highest for a frame or two and drops fast: on real 24 to 30 fps clips one frame at the release
+  // moved the reading 15 to 29 points side-on, against a typical error of 3. Half a frame each way, as for the trunk.
+  let rhSpread = 0;
+  if (relH !== null) for (const u of [br - 1, br + 1]) {
+    const h = u >= 0 && u < c.kp.length ? releaseHeight2d({ ...c, ev: { ...ev, br: u } })[0] : null;
+    if (h !== null) rhSpread = Math.max(rhSpread, 0.5 * Math.abs(h - relH));
+  }
   if (relH === null) {
     const ground = pyMin(W[br][s.front_ankle][2], W[br][s.back_ankle][2]) - ANKLE_HEIGHT_FRAC * H;
     const armDir = unitPy(vsub(W[br][s.wrist], W[br][s.elbow]));
@@ -884,9 +899,9 @@ export function compute(c: Ctx): { metrics: MetricDict[]; series: Series } {
     event: "br", source: rhSrc as string, confidence: (rhConf as number) * conf2d(c, br, [s.c_wr, s.c_fan]),
     explain: "Height of the ball at release as a percentage of your height "
       + `(~${pyFormat((relH * H) / 100, 2)} m for a stature of ${pyFormat(H, 2)} m).`,
-    extra: rhExtra, needs: SQUARE, view: gate }));
+    extra: rhExtra, needs: SQUARE, view: gate, spread: rhSpread }));
   // from behind or in front the bowler is sized to about 9 points of height, and the bands are 4 points wide: the
-  // figure is shown with its error and not rated (side-on it is good to 3)
+  // figure is shown with its error and not rated (side-on it is good to 3, and what one frame does to it)
   const rh = metrics[metrics.length - 1];
   if (GATES.relSideOnly && !sideView && (rh.rating === "good" || rh.rating === "watch")) rh.rating = "info";
   // arm slot: angle of shoulder->wrist from vertical in the frontal plane

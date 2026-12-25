@@ -318,7 +318,7 @@ function Ready({ d, go, unpair, setClipSpeed }: {
           <div className="an-chips">
             <button type="button" className="chip accent" onClick={() => go(`/a/${side.id}`)}>Side-on · {fmt(s.fps_real)} fps ›</button>
             <button type="button" className="chip accent" onClick={() => go(`/a/${rear.id}`)}>{rearLabel} · {fmt(r.fps_real)} fps ›</button>
-            <span className="chip">{s.bowling_arm.arm === "right" ? "Right-arm" : "Left-arm"}</span>
+            <span className="chip">{(tv.armOpen.includes("side") ? r : s).bowling_arm.arm === "right" ? "Right-arm" : "Left-arm"}{tv.armOpen.length === 2 ? "?" : ""}</span>
           </div>
         </div>
         <div className="an-actions">
@@ -351,6 +351,20 @@ function Ready({ d, go, unpair, setClipSpeed }: {
       </div>
       )}
 
+      {tv.armOpen.map((cam) => {
+        const c = cam === "side" ? side : rear;
+        return (
+          <div key={cam} className="notice warn" role="alert" style={{ marginBottom: 14 }}>
+            <IAlert size={16} />
+            <div>
+              <b>The clip {cam === "side" ? "filmed from the side" : camName(cam, frontOn)} does not make the bowling arm clear.</b>{" "}
+              Every reading taken from it depends on that, so none of them is used here and there is no score. Open the clip and confirm the arm, then come back.
+              <div style={{ marginTop: 8 }}><button type="button" className="btn sm primary" onClick={() => go(`/a/${c.id}`)}>Open that clip</button></div>
+            </div>
+          </div>
+        );
+      })}
+
       <section className="card verdict" aria-labelledby="two-verdict">
         <ScoreRing score={tv.score} grade={tv.grade} />
         <div className="verdict-main">
@@ -362,7 +376,9 @@ function Ready({ d, go, unpair, setClipSpeed }: {
             </div>
           )}
           <p className="faint verdict-note" style={{ fontSize: 12.5, margin: "8px 0 0" }}>
-            One score over both cameras: {tv.rows.length} measurements, each from the camera that sees it{tv.score !== null ? "" : " (not enough rated ones for a score)"}.
+            {tv.armOpen.length === 2 ? "Nothing is measured until the arm is confirmed on both clips."
+              : tv.armOpen.length ? `${tv.rows.length} measurement${tv.rows.length === 1 ? "" : "s"} below, from the other camera only.`
+              : <>One score over both cameras: {tv.rows.length} measurements, each from the camera that sees it{tv.score !== null ? "" : " (not enough rated ones for a score)"}.</>}
           </p>
         </div>
       </section>
@@ -448,7 +464,7 @@ function Ready({ d, go, unpair, setClipSpeed }: {
             <ol className="two-fixes">
               {tv.priorities.map((p) => <li key={p.key}><b>{p.drill.title}</b><div className="muted" style={{ fontSize: 13 }}>{p.headline}</div><div className="cue" style={{ fontSize: 13 }}>“{p.drill.cue}”</div></li>)}
             </ol>
-          ) : <p className="muted" style={{ margin: 0, fontSize: 13 }}>Nothing stands out to fix in what the two cameras measured.</p>}
+          ) : <p className="muted" style={{ margin: 0, fontSize: 13 }}>{tv.armOpen.length ? "This is filled in once the bowling arm is confirmed." : "Nothing stands out to fix in what the two cameras measured."}</p>}
           {tv.strengths.length > 0 && <p className="faint" style={{ fontSize: 12.5, marginBottom: 0 }}>Working well: {tv.strengths.join("; ")}.</p>}
         </section>
       </div>

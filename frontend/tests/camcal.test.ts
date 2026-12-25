@@ -92,4 +92,21 @@ describe("camera from the pitch markings", () => {
       expect(Math.hypot(a[0] - b[0], a[1] - b[1])).toBeLessThan(0.5);   // points on and above that end land where they should
     }
   });
+  it("from the two stumps alone, reads a phone standing three degrees over as leaning, not as a ball that swings", () => {
+    const tilt = (3 * Math.PI) / 180, truth = makeCam([0.5, 3.2, 8], [0, 0.3, -11], 1550, tilt);
+    const cam = solveCamera(marksFor(truth, STUMPS), 1920, 1080) as Camera;
+    expect(isCamera(cam)).toBe(true);
+    expect(cam.rms).toBeLessThan(0.5);   // held dead level it is over 2 px
+    expect(Math.abs((Math.asin(cam.R[1]) * 180) / Math.PI)).toBeGreaterThan(2.5);
+    // a straight ball, half-way to the batter and well above the ground, is where it is and not to one side
+    for (const p of [[0, 1.6, -6], [0, 0.8, -12]] as V3[]) {
+      const a = project(truth, p)!, b = project(cam, p)!;
+      expect(Math.hypot(a[0] - b[0], a[1] - b[1])).toBeLessThan(1.5);
+    }
+  });
+  it("from the two stumps alone, leaves a level phone level", () => {
+    const truth = makeCam([0.3, 1.5, 5], [0, 0.8, -12], 1500), cam = solveCamera(marksFor(truth, STUMPS), 1920, 1080) as Camera;
+    expect(cam.rms).toBeLessThan(0.05);
+    expect(Math.abs((Math.asin(cam.R[1]) * 180) / Math.PI)).toBeLessThan(0.1);
+  });
 });

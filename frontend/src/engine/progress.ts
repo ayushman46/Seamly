@@ -24,9 +24,11 @@ export const MIN_CHANGE: Record<string, number> = { deg: 3.0, "% height": 2.0, m
 export const MIN_CHANGE_KEY: Record<string, number> = { release_height_pct: 8.0 };
 // how fast each value typically moves around the event it is read at (units per second, conservative). A reading
 // one frame earlier or later differs by about this / fps, so smaller changes can't be told from timing noise.
+// (release height: the hand drops fast either side of its top. 280 to 880 a second on side-on clips, about 300 on rendered
+// bowlers and 500 on real ones. It stood at 100, which called two readings 9 points apart at 25 fps a change.)
 export const EVENT_RATE: Record<string, number> = {
   trunk_forward_br: 450.0, trunk_flexion_ffc_br: 500.0, trunk_lateral_br: 200.0, front_knee_br: 150.0, front_knee_ffc: 150.0,
-  front_knee_flexion: 150.0, back_knee_bfc: 250.0, hip_shoulder_sep_bfc: 150.0, head_offset_br: 200.0, release_height_pct: 100.0,
+  front_knee_flexion: 150.0, back_knee_bfc: 250.0, hip_shoulder_sep_bfc: 150.0, head_offset_br: 200.0, release_height_pct: 400.0,
 };
 // shown on the progress page, in this order (when measured)
 export const KEY_METRICS = ["release_height_pct", "front_knee_br", "trunk_forward_br", "trunk_lateral_br", "trunk_flexion_ffc_br",

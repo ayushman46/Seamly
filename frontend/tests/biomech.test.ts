@@ -1,9 +1,8 @@
 /** Bio-mech replay (lib/biomech.ts): the body's travel, the arm's speed, the callouts and the timeline. */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "fs";
-import { armSpeed, backLegDip, swingPlane, velocityAt, buildMotion, kineticChain, calloutsAt, findFlight, gaussian, replayScript, replayState, sampleJoints, sceneJoints, sides, speedColor, LANDING_Z } from "../src/lib/biomech";
+import { armSpeed, backLegDip, swingPlane, velocityAt, buildMotion, kineticChain, videoSide, calloutsAt, findFlight, gaussian, replayScript, replayState, sampleJoints, sceneJoints, sides, speedColor, LANDING_Z } from "../src/lib/biomech";
 import type { AnalysisResult } from "../src/types";
-const J_HEAD = 10;
 
 const club = JSON.parse(readFileSync(new URL("../public/samples/club/bundle.json", import.meta.url), "utf8")).result as AnalysisResult;
 const at = (k: "bfc" | "ffc" | "br") => club.events[k]!.frame - club.frames.start;
@@ -298,15 +297,48 @@ describe("the swing plane and the vectors", () => {
       expect(m.slotMeasured).toBe(true);
       expect(sp.measured).toBeCloseTo(slot(r), 6);
       expect(Math.abs(sp.tilt - slot(r))).toBeLessThan(0.5);      // the arm drawn is the arm measured
-      // ... and the hand stays as high as it was without the lean, to within a few centimetres (leaning an arm that
-      // is already at full stretch lowers it by 1 - cos of the lean)
+      // ... and the hand stays as high as it was without the lean, to within a few centimetres (1 - cos of the lean)
       const s = sides(r.bowling_arm.arm === "right");
       const plain = buildMotion({ ...r, metrics: r.metrics.filter((q) => q.key !== "arm_slot_br") } as AnalysisResult);
       expect(plain.slotMeasured).toBe(false);
       expect(Math.abs(m.joints[sp.release][s.wrist][1] - plain.joints[sp.release][s.wrist][1])).toBeLessThan(0.07);
-      // the arm leans out to its own side, away from the head
-      const P = m.joints[sp.release];
-      expect(Math.sign(P[s.wrist][0] - P[s.shoulder][0])).toBe(Math.sign(P[s.shoulder][0] - P[J_HEAD][0]));
+    }
+  });
+  it("leans the arm to the side of the shoulder the hand is on in the picture, whichever side the head is", () => {
+    for (const r of [behind, front]) {
+      const rt = r.bowling_arm.arm === "right", s = sides(rt), br = swingPlane(r)!.release, [sh, wr] = rt ? [6, 10] : [5, 9];
+      const flip = (q: AnalysisResult) => {   // the same clip with the hand seen as far on the other side of the shoulder
+        const xy = q.keypoints2d.xy.map((f) => f.map((p) => [p[0], p[1]] as [number, number]));
+        xy[br][wr][0] = 2 * xy[br][sh][0] - xy[br][wr][0];
+        return { ...q, keypoints2d: { ...q.keypoints2d, xy } } as AnalysisResult;
+      };
+      for (const q of [r, flip(r)]) {
+        const P = buildMotion(q).joints[br], k = q.keypoints2d.xy[br];
+        const seen = (k[wr][0] - k[sh][0]) * (q.view.view === "front_on" ? -1 : 1);
+        expect(Math.sign(P[s.wrist][0] - P[s.shoulder][0])).toBe(Math.sign(seen));
+      }
+    }
+  });
+  it("keeps the body's own lean at release: the trunk is never stood up to reach a release height", () => {
+    // the side-to-side and fore-and-aft lean of the hips-to-neck line, against the analysis' own 3D body
+    const lean = (P: number[][]) => [Math.atan2(P[8][0] - P[0][0], P[8][1] - P[0][1]), Math.atan2(P[8][2] - P[0][2], P[8][1] - P[0][1])].map((v) => (v * 180) / Math.PI);
+    for (const r of [behind, front, club]) for (const up of [0, 12]) {   // ... however high the reading puts the hand
+      const q = { ...r, metrics: r.metrics.map((m) => (m.key === "release_height_pct" ? { ...m, value: m.value! + up, reliability: "measured", rating: "good" } : m)) } as AnalysisResult;
+      const br = q.events.br!.frame - q.frames.start, a = lean(buildMotion(q).joints[br]), b = lean(q.skeleton3d.joints[br]);
+      expect(Math.abs(a[0] - b[0])).toBeLessThan(4);
+      expect(Math.abs(a[1] - b[1])).toBeLessThan(4);
+    }
+  });
+  it("films a side-on clip from the side the video was filmed from", () => {
+    const run = (x: number, view = "side_on") => ({ ...club, view: { ...club.view, view }, world: { forward: [x, 0, Math.sqrt(1 - x * x)] } }) as AnalysisResult;
+    expect(videoSide(run(0.98))).toBe(1);
+    expect(videoSide(run(-0.98))).toBe(-1);
+    const own = club.bowling_arm.arm === "right" ? -1 : 1;
+    expect(videoSide(run(0.98, "behind"))).toBe(own);                                       // from behind there is no video side
+    expect(videoSide({ ...club, world: undefined } as AnalysisResult)).toBe(own);           // nor on a result saved without it
+    for (const x of [0.98, -0.98]) {
+      const first = replayScript(run(x)).segments.find((g) => g.shot)!.shot!;
+      expect(Math.sign(Math.sin((first.az * Math.PI) / 180))).toBe(Math.sign(x));
     }
   });
   it("changes the arm only round release, and stretches no bone", () => {

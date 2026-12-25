@@ -5,8 +5,8 @@ import { api } from "../api";
 import { FrameSource } from "../engine/video";
 import { solveCamera, isCamera, project, cameraEnd, lookDown, worldOf as worldOfMark, PITCH_LEN, POPPING, RETURN_X, STUMP_TOP, STUMP_X, type Camera, type CameraProblem, type Mark, type MarkKind, type End, type Pt } from "../lib/camcal";
 import { snapCorner } from "../lib/snap";
-import { findPitch, pitchFound } from "../lib/autopitch";
-import { poseHints, scan, autoTrack, refit, withDoubt, recordOf, shiftsOf, priorsOf, releaseHint, type Scan, type Sighting, type Upright, type TrackRecord } from "../lib/tracker";
+import { findPitch, pitchFound, shortPitch } from "../lib/autopitch";
+import { poseHints, scan, autoTrack, refit, withDoubt, recordOf, shiftsOf, priorsOf, releaseHint, releaseInDoubt, type Scan, type Sighting, type Upright, type TrackRecord } from "../lib/tracker";
 import { isTracked, type Tracked, type TrackProblem } from "../lib/balltrack";
 import { applyShift, invertShift, STILL, type Shift } from "../lib/ballfind";
 import { LENGTHS, lengthName, STUMPS_Z, STUMP_H, STUMPS_W, BALL_R } from "../lib/flight";
@@ -135,7 +135,7 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
     (async () => {
       try {
         const blob = await (await fetch(api.videoUrl(id))).blob();
-        const fs = await FrameSource.open(blob, 1e9);
+        const fs = await FrameSource.open(blob, 1e9, result.video.reader ?? 1);
         opened = fs;
         if (!live) { fs.close(); return; }
         const k = Math.min(1, 1920 / fs.info.width), w = Math.round(fs.info.width * k), h = Math.round(fs.info.height * k);
@@ -503,11 +503,11 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
         if (isCamera(c2)) { c = c2; ms = ms2; setNearEnd(ne); }
       }
       dbg?.(`release frame ${hints.releaseFrame}, hand ${hints.hand?.map((v) => Math.round(v))}, ankles ${JSON.stringify(hints.ankles.map((p) => p.map((v) => Math.round(v))))}, release height ${hints.releaseHeight}, frames ${s.frames[0]}-${s.frames[s.frames.length - 1]}, still ${s.still}`);
-      let a = autoTrack(c, s, hints, upright, dbg);
+      let a = autoTrack(c, s, hints, upright, dbg, true);
       if (!a && !(foot && foot[2] > -PITCH_LEN / 2)) {
         // the other way round (when the bowler's front foot has not already said which end is which): the ball goes from the bowler's end, so try taking the far end as the bowler's
         const ne = other(cameraEnd(c)), ms2 = pm.map((m) => toWorld(m, ne)), c2 = solveCamera(ms2, src.w, src.h);
-        const a2 = isCamera(c2) ? autoTrack(c2, s, hints, upright) : null;
+        const a2 = isCamera(c2) ? autoTrack(c2, s, hints, upright, undefined, true) : null;
         if (a2 && isCamera(c2)) { a = a2; c = c2; ms = ms2; setNearEnd(ne); }
       }
 
@@ -668,6 +668,8 @@ export default function BallTracker({ id, result, meta, name, onClose, onMeta, o
                   {notFound && <div className="notice warn" role="status">The ball could not be picked out on its own in this clip. Step through the frames after release and tap the ball in at least four of them, three before it pitches.</div>}
                   {tracked && !isTracked(tracked) && <div className="notice warn" role="status">{tracked.text}</div>}
                   {tr && relLoose && <div className="notice" role="status">The ball does not start where the bowling analysis put the release, so the release was taken from the ball itself, to within a frame or two. For a sharper speed, step to the frame where the ball leaves the hand and set the release there.</div>}
+                  {tr && !relLoose && hints && releaseInDoubt(sightings[0], hints) && <div className="notice warn" role="status">The ball is first marked {Math.round(1000 * (hints.time(sightings[0].frame) - hints.time(hints.releaseFrame)))} ms after the release frame. If it can be seen leaving the hand later than frame {hints.releaseFrame}, set the release there: a release a few frames out makes the speed wrong by more than its ± says.</div>}
+                  {tr && sc && shortPitch(sc.length) && <div className="notice warn" role="status">The creases on this pitch look about {sc.length!.value.toFixed(1)} m apart, not the 20.12 m (22 yards) every figure here is worked out from. On a shorter pitch the speed shown is too fast and the length too long.</div>}
                   {tr && <Result tr={tr} />}
                   <div className="trk-edit">
                     <div className="seg" role="group" aria-label="What a tap on the picture marks">

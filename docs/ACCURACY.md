@@ -1575,6 +1575,50 @@ stamp removed, came back as right arm with the release at frame 60 on reopening.
 themselves (the first stage) still need the clip analysed again, and an analysis whose stored joints are gone keeps
 its old result. `ENGINE_REV` must be raised with every change to what the second stage reports.
 
+## 9zc. The replay's body, videos read wrongly, and a doubtful arm (2026-12-25)
+
+Nine auditors, five fixers, three review passes with repairs between them, and a blind test. What went in:
+
+**The 3D replay.** On a clip from behind whose bowler leans 45 degrees at release, the replay stood him almost upright
+(2 degrees), so the ball, though in the right hand, was on the wrong side of his body: it looked like the wrong arm.
+The cause was `buildMotion` (`biomech.ts`) lifting the trunk to reach the release height. The trunk is no longer moved.
+Ball on the wrong side of the hips: 5 of 9 real clips -> 0. On 5 rendered rear clips the ball wrist's error went
+515 -> 111 mm. Worse: on two broadcast clips (bumrah, afg_a) the arm is drawn worse at one judged frame, and from
+behind the drawn hand is now on average 5 points of height under the release-height reading.
+
+**Blind test** (60 pairs of real frames, 3 judges, majority): new better 49, worse 7, same 2, no majority 2. Replay 24 / 4 / 2;
+left/right rules 19 / 0; person followed 6 / 0. Moving the follow-through earlier lost every pair it decided and was taken out.
+
+**The bowling arm.** A dark copy of a right-armer's clip read left-arm at 0.79 confidence; now right, release exact. Both
+wrists read on one spot cap the release at 0.3 confidence. Confirming the arm the app already chose no longer mirrors the
+labels. While the arm is in doubt the page asks which arm bowls and rates nothing, on every screen.
+
+**Who is followed.** A choice whose hand never goes up and over gives way to a person whose hand does: right on 36 -> 38 of
+39 stored real scans, none broken over 2,487 replays. Only two real clips are actually corrected.
+
+**Reading the video (`video.ts`).** Fragmented MP4s over 4 MB were cut after the first 4 MB (one left-armer came out
+right-armed from the part that was left); fragments that do not join exactly drifted up to 0.26 s; edit lists and a late first
+picture were ignored; beside skipped frames Chrome could show another picture. All are corrected and checked in Chrome
+against files with the frame number painted in. Analyses saved earlier open with the old numbering, so their marks still fit.
+Safari and Firefox were not run.
+Known faults left: a file whose edit list starts at zero while its first picture comes later is now read two pictures off
+(made in a test, seen in no stored clip); a fragmented file is held in memory whole while its frame list is read; and a
+delivery picked in an older analysis may not be found again if the picture starts over 0.4 s after the sound.
+
+**Front-foot landing** goes back to the first frame of the same stop, not from behind and only for a descending foot: better
+on 4 real labelled clips, some of which were also used to choose the rule.
+
+**Stated errors.** Release height carries what one frame of doubt does to it (+-8 to 15 at 24 to 30 fps, was 3). Side-bend 6,
+trunk lean 5. A score needs two readings clear of their lines: of the stored real clips the club side-on and portrait lose theirs.
+
+**Ball tracking.** With nobody watching, a pitch found from the wickets alone is refused (128 km/h read 112 +- 6), and so is
+a ball first seen over 110 ms after the release. A changed arm or release drops or re-opens the ball track.
+
+**Open.** Every pitch is taken as 22 yards (junior pitches read up to 46% fast). Slow motion left at normal speed is not
+noticed (a test for 4x and slower exists, not built). One frame's difference in the release can turn a score into no score.
+Of 1,466 arm-frames judged by eye by one auditor before the fixes, 81 were wrong and drawn solid; the fixes were estimated to
+leave about half. The front knee (8 to 9 degrees too straight on rendered figures) is unchanged.
+
 ## 10. Still to do
 
 - Telling an umpire's signal or a fielder from a bowler when the clip has no clear delivery near the camera (§9j), and the

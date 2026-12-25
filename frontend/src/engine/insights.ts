@@ -6,7 +6,7 @@
  * build-up, back-pain advice). Nothing here is a medical assessment; the back screen says so.
  */
 import type { Insights, Metric } from "../types";
-import { ADVICE, DRILLS, verdict } from "./coaching";
+import { ADVICE, DRILLS, MIN_SCORED, verdict } from "./coaching";
 import { crc32 } from "./util";
 
 // players.py
@@ -88,7 +88,8 @@ interface PriorityIn {
 }
 interface MetricIn { key: string; value?: number | null; rating?: string; confidence?: number; note?: string | null }
 export interface InsightsResult {
-  coaching: { score?: number | null; grade?: string | null; priorities?: PriorityIn[] | null; strengths?: string[] | null };
+  coaching: { score?: number | null; grade?: string | null; priorities?: PriorityIn[] | null; strengths?: string[] | null;
+    score_breakdown?: unknown[] | null };
   view: { view: string; oblique?: boolean };
   fps_real?: number;
   metrics: MetricIn[];
@@ -117,7 +118,10 @@ export function summary(result: InsightsResult, player: InsightsPlayer | null = 
   const pr = c.priorities || [];
   let headline: string;
   if (c.score == null) {
-    headline = "Not enough could be measured reliably in this clip for an overall verdict; here is what we could see.";
+    // (enough was measured, but too little of it clear of its line: coaching.MIN_CLEAR)
+    headline = (c.score_breakdown?.length ?? 0) >= MIN_SCORED
+      ? "Too many readings are too close to call to give this clip a score; here is what we could see."
+      : "Not enough could be measured reliably in this clip for an overall verdict; here is what we could see.";
   } else if (!pr.length) {
     headline = `${get(GRADE_PHRASE, c.grade, "Good action")}: nothing stands out to fix in what this camera angle can see.`;
   } else {

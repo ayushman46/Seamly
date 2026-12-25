@@ -153,8 +153,8 @@ export default function FramePlayer({ id, result, frame, overlay, selMetric, hud
         if (c0 < 0.2 || out(a) || out(b)) continue;
         const bowling = [B.sh, B.el, B.wr, B.hip, B.kn, B.an].includes(a) && [B.sh, B.el, B.wr, B.hip, B.kn, B.an].includes(b);
         const front = [F.sh, F.el, F.wr, F.hip, F.kn, F.an].includes(a) && [F.sh, F.el, F.wr, F.hip, F.kn, F.an].includes(b);
-        ctx.strokeStyle = bowling ? "rgba(251,113,133,A)" : front ? "rgba(52,211,153,A)" : "rgba(226,232,240,A)";
-        ctx.strokeStyle = ctx.strokeStyle.replace("A", String(0.35 + 0.6 * Math.min(1, c0)));
+        // (one whole colour: a canvas ignores a colour it cannot read, and both arms then kept the trail's red)
+        ctx.strokeStyle = `rgba(${bowling ? "251,113,133" : front ? "52,211,153" : "226,232,240"},${0.35 + 0.6 * Math.min(1, c0)})`;
         ctx.lineWidth = lw;
         // the non-bowling arm where the camera could not see it (behind the body) or the model was unsure of it:
         // drawn dashed, because there it is an estimate, not a reading
@@ -169,7 +169,7 @@ export default function FramePlayer({ id, result, frame, overlay, selMetric, hud
         const legUnsure = isLeg && (Math.max(a, b) >= 15 ? Math.min(cf[a], cf[b]) < 0.5 : cf[Math.max(a, b)] < 0.5);
         const unsure = legUnsure ? true : front ? ((a === F.el || b === F.el) && (a === F.sh || b === F.sh) ? !!lost?.[0] || cf[F.el] < 0.55
           : (a === F.wr || b === F.wr) ? !!lost?.[1] || !!lost?.[0] || cf[F.wr] < 0.55 : false)
-          : bowling && ((a === B.el || b === B.el) && (a === B.sh || b === B.sh) ? stub || cf[B.el] < 0.55 : (a === B.wr || b === B.wr) ? stub || cf[B.wr] < 0.55 || cf[B.el] < 0.55 : false);
+          : bowling && ((a === B.el || b === B.el) && (a === B.sh || b === B.sh) ? stub || cf[B.el] < 0.55 : (a === B.wr || b === B.wr) ? stub || !!result.bowl_lost?.[t] || cf[B.wr] < 0.55 || cf[B.el] < 0.55 : false);
         if (unsure) ctx.setLineDash([lw * 1.6, lw * 1.8]);
         ctx.beginPath(); ctx.moveTo(pts[a][0], pts[a][1]); ctx.lineTo(pts[b][0], pts[b][1]); ctx.stroke();
         if (unsure) ctx.setLineDash([]);

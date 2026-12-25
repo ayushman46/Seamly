@@ -336,6 +336,30 @@ export function hampel(kp: Arr3, kcIn: Arr2, fps: number, nSigma = 3.0): Arr2 {
 const ATTACH: Record<string, [number, number, number, number]> = { arm: [5, 6, 11, 12], forearm: [7, 8, 5, 6] };
 const ATTACH_MARGIN = 1.25;   // the relabelled tie must be this much longer before the detector is believed over the path
 
+/** (switch for the accuracy loop) `cross`: the check in `wouldCross`. */
+export const SWAP = { cross: true, wide: 0.2 };
+
+/** Would exchanging the arms in frames [a, b) turn the shoulders against the hips? From in front or behind the
+ * shoulder line cannot run the other way from the hip line. The distance check cannot tell when the shoulders stand
+ * well to one side of the hips (a bowler leaning over): both labellings then hang about as far from them. It exchanged
+ * two arms read right in the first five frames of a broadcast clip, front-foot landing among them. True when in more
+ * than half of the frames the two lines are wide enough to have a direction (`wide` trunk lengths) and as detected run
+ * the same way (within 60 degrees), and in none do they run opposite ways as detected. `legSwap`: 1 where the leg
+ * chain relabels the hips. */
+function wouldCross(kp: Arr3, a: number, b: number, legSwap: number[]): boolean {
+  let same = 0;
+  for (let t = a; t < b; t++) {
+    const [sl, sr] = [kp[t][5], kp[t][6]], [hl, hr] = legSwap[t] === 1 ? [kp[t][12], kp[t][11]] : [kp[t][11], kp[t][12]];
+    const sx = sr[0] - sl[0], sy = sr[1] - sl[1], hx = hr[0] - hl[0], hy = hr[1] - hl[1];
+    const ls = Math.hypot(sx, sy), lh = Math.hypot(hx, hy), trunk = Math.hypot(sl[0] + sr[0] - hl[0] - hr[0], sl[1] + sr[1] - hl[1] - hr[1]) / 2;
+    if (Math.min(ls, lh) < Math.max(1e-6, SWAP.wide * trunk)) continue;
+    const c = (sx * hx + sy * hy) / (ls * lh);
+    if (c < -0.5) return false;
+    if (c > 0.5) same++;
+  }
+  return same > (b - a) / 2;
+}
+
 /** checkAttach: following the smoothest motion is right for a detector that flickers, and wrong when the arms really
  * cross in the picture: a bowler seen from in front turns through the delivery and the arms change sides, and the
  * smoothest path then relabels the wrong arm for a second (a real front-on clip: 31 of 66 frames, the arms drawn
@@ -405,7 +429,8 @@ export function fixSwaps(kpIn: Arr3, kcIn: Arr2, switchCost = 0.25, checkAttach 
         // frames or more the detector is believed. A broadcast close-up had its arms exchanged for its first five
         // frames that way. A flicker of a frame or two is still repaired.)
         const anchorSeen = npMedian(Array.from({ length: e - t }, (_, i) => Math.min(kc[t + i][al], kc[t + i][ar])));
-        if (npMedian(swapped) > ATTACH_MARGIN * npMedian(asIs) || (anchorSeen < 0.2 && e - t >= 4)) for (let k = t; k < e; k++) states[k] = 0;
+        const crossed = SWAP.cross && name === "arm" && wouldCross(kp, t, e, legStates);
+        if (crossed || npMedian(swapped) > ATTACH_MARGIN * npMedian(asIs) || (anchorSeen < 0.2 && e - t >= 4)) for (let k = t; k < e; k++) states[k] = 0;
         t = e;
       }
     }
@@ -598,6 +623,45 @@ export function smoothKeypoints(kp: Arr3, fps: number): Arr3 {
   return out.map((f) => f.map((p) => p.map(f32)));
 }
 
+const d2 = (p: number[], q: number[]): number => Math.hypot(p[0] - q[0], p[1] - q[1]);
+
+/** The clip's own measures, for telling a limb misread: the trunk's length `TL`, a long forearm among those surely
+ * seen `F0`, and the bowler's size at each frame against the clip's middle size `r`. Null when no trunk is seen. */
+function clipMeasures(kp: Arr3, kc: Arr2, fps: number): { TL: number; F0: number; r: number[] } | null {
+  const T = kp.length, d = d2;
+  const at = (v: number[], q: number) => v[Math.min(v.length - 1, Math.floor(q * v.length))];
+  // the clip's own measures: the trunk's length, and a long forearm among those surely seen
+  // (and the bowler's size at each frame against the clip's middle size, `r`: from behind he shrinks to a third as he
+  // runs away, a broadcast camera zooms, and one length for the whole clip called ordinary forearms long where he was
+  // large and let a wrist three forearms out pass where he was small. The size is the trunk, or the longer leg where
+  // that says more (a trunk bent towards the camera at the release is short in the picture; 0.6 of thigh and shin is
+  // a trunk), taken as the median over 0.3 s either side.)
+  const tl: number[] = [], fa: number[] = [], size = new Array<number>(T).fill(NaN);
+  const trunkAt = (t: number) => d([(kp[t][5][0] + kp[t][6][0]) / 2, (kp[t][5][1] + kp[t][6][1]) / 2], [(kp[t][11][0] + kp[t][12][0]) / 2, (kp[t][11][1] + kp[t][12][1]) / 2]);
+  for (let t = 0; t < T; t++) {
+    const p = kp[t], c = kc[t];
+    let v = 0;
+    if (Math.min(c[5], c[6], c[11], c[12]) >= 0.5) { v = trunkAt(t); tl.push(v); }
+    for (const [h, k, a] of [[11, 13, 15], [12, 14, 16]]) if (Math.min(c[h], c[k], c[a]) >= 0.5) v = Math.max(v, 0.6 * (d(p[h], p[k]) + d(p[k], p[a])));
+    if (v > 0) size[t] = v;
+  }
+  tl.sort((a, b) => a - b);
+  const TL = tl.length ? at(tl, 0.5) : 0;
+  if (!(TL > 0)) return null;
+  const r = new Array<number>(T).fill(1);
+  if (IMPL.local) {
+    const all = size.filter((v) => v > 0).sort((a, b) => a - b), mid = all.length ? at(all, 0.5) : 0, w = Math.max(2, Math.round(0.3 * fps));
+    if (mid > 0) for (let t = 0; t < T; t++) {
+      const near = size.slice(Math.max(0, t - w), t + w + 1).filter((v) => v > 0).sort((a, b) => a - b);
+      if (near.length >= 3) r[t] = Math.min(2.5, Math.max(0.4, at(near, 0.5) / mid));
+    }
+  }
+  for (let t = 0; t < T; t++) for (const [e, w] of [[7, 9], [8, 10]]) if (Math.min(kc[t][e], kc[t][w]) >= 0.8) fa.push(d(kp[t][e], kp[t][w]) / r[t]);
+  fa.sort((a, b) => a - b);
+  const F0 = fa.length >= 5 ? at(fa, 0.9) : 0.6 * TL;
+  return { TL, F0, r };
+}
+
 /**
  * A non-bowling arm drawn where an arm cannot be. Two things the joints themselves give away, whatever confidence
  * the model put on them (by eye on 435 frames of 34 real clips a wrist given 0.55 to 0.85 was wrong one time in
@@ -623,37 +687,9 @@ export function armImplausible(kp: Arr3, kc: Arr2, nb: 0 | 1, from: number, br: 
   const T = kp.length, long = new Array<boolean>(T).fill(false), copy = new Array<boolean>(T).fill(false), like = new Array<boolean>(T).fill(false), doubt = new Array<boolean>(T).fill(false);
   if (!IMPL.on || T < 3) return { long, copy, like, doubt, fore: 0 };
   const [, el, wr] = nb === 0 ? [5, 7, 9] : [6, 8, 10], [, elB, wrB] = nb === 0 ? [6, 8, 10] : [5, 7, 9];
-  const d = (p: number[], q: number[]) => Math.hypot(p[0] - q[0], p[1] - q[1]);
-  const at = (v: number[], q: number) => v[Math.min(v.length - 1, Math.floor(q * v.length))];
-  // the clip's own measures: the trunk's length, and a long forearm among those surely seen
-  // (and the bowler's size at each frame against the clip's middle size, `r`: from behind he shrinks to a third as he
-  // runs away, a broadcast camera zooms, and one length for the whole clip called ordinary forearms long where he was
-  // large and let a wrist three forearms out pass where he was small. The size is the trunk, or the longer leg where
-  // that says more (a trunk bent towards the camera at the release is short in the picture; 0.6 of thigh and shin is
-  // a trunk), taken as the median over 0.3 s either side.)
-  const tl: number[] = [], fa: number[] = [], size = new Array<number>(T).fill(NaN);
-  const trunkAt = (t: number) => d([(kp[t][5][0] + kp[t][6][0]) / 2, (kp[t][5][1] + kp[t][6][1]) / 2], [(kp[t][11][0] + kp[t][12][0]) / 2, (kp[t][11][1] + kp[t][12][1]) / 2]);
-  for (let t = 0; t < T; t++) {
-    const p = kp[t], c = kc[t];
-    let v = 0;
-    if (Math.min(c[5], c[6], c[11], c[12]) >= 0.5) { v = trunkAt(t); tl.push(v); }
-    for (const [h, k, a] of [[11, 13, 15], [12, 14, 16]]) if (Math.min(c[h], c[k], c[a]) >= 0.5) v = Math.max(v, 0.6 * (d(p[h], p[k]) + d(p[k], p[a])));
-    if (v > 0) size[t] = v;
-  }
-  tl.sort((a, b) => a - b);
-  const TL = tl.length ? at(tl, 0.5) : 0;
-  if (!(TL > 0)) return { long, copy, like, doubt, fore: 0 };
-  const r = new Array<number>(T).fill(1);
-  if (IMPL.local) {
-    const all = size.filter((v) => v > 0).sort((a, b) => a - b), mid = all.length ? at(all, 0.5) : 0, w = Math.max(2, Math.round(0.3 * fps));
-    if (mid > 0) for (let t = 0; t < T; t++) {
-      const near = size.slice(Math.max(0, t - w), t + w + 1).filter((v) => v > 0).sort((a, b) => a - b);
-      if (near.length >= 3) r[t] = Math.min(2.5, Math.max(0.4, at(near, 0.5) / mid));
-    }
-  }
-  for (let t = 0; t < T; t++) for (const [e, w] of [[7, 9], [8, 10]]) if (Math.min(kc[t][e], kc[t][w]) >= 0.8) fa.push(d(kp[t][e], kp[t][w]) / r[t]);
-  fa.sort((a, b) => a - b);
-  const F0 = fa.length >= 5 ? at(fa, 0.9) : 0.6 * TL;
+  const m = clipMeasures(kp, kc, fps);
+  if (!m) return { long, copy, like, doubt, fore: 0 };
+  const { TL, F0, r } = m, d = d2;
   let parted = false;
   const weak = new Array<boolean>(T).fill(false);
   const last = br === null ? -1 : br + Math.max(1, Math.round(IMPL.afterS * fps));
@@ -677,3 +713,51 @@ export function armImplausible(kp: Arr3, kc: Arr2, nb: 0 | 1, from: number, br: 
 }
 /** Settings of armImplausible (lengths in the clip's long forearm, distances in trunk lengths). */
 export const IMPL = { on: true, long: 1.6, near: 0.25, conf: 0.8, bowlSane: 1.4, ownLong: 1.3, apart: 1.0, afterS: 0.034, beside: true, grow: true, likeLong: false, local: true, likeSane: true };
+
+/**
+ * Forearms not to be shown as a reading, of either arm: the wrist is not believed. Nothing is moved, and nothing
+ * measured changes; these forearms are drawn dashed, as estimates. By eye on 1,466 arm-frames of 35 real clips the
+ * four signs together caught 27 of the 83 wrong arms drawn as seen, and 5 of the 1,180 right ones:
+ *  - the bowling wrist on the other arm's wrist or elbow just after the release (`copyS`), with the model less than
+ *    sure of it and surer of the other: the hand is hidden behind the body and is read on the one that shows. Only
+ *    then: in the gather the hands really meet, and later in the follow-through they do again.
+ *  - the smoothed wrist more than `pull` forearms from the wrist as read: one of the frames around it is misread.
+ *  - a wrist that jumps away for one frame, `jump` forearms from the middle of the frames either side and further
+ *    than those two are from each other, unless the model is sure of it (on other copies of the clips every one under
+ *    0.81 that could be told was a misreading; the ones over 0.9 were a hand read right). Of two such frames in a row only the one the model is less sure of: the
+ *    other jumps because its neighbour did.
+ *  - the two wrists exchanged but not the elbows (fixSwaps moves whole chains and cannot see it): exchanging them back
+ *    saves `swap` trunk lengths of movement since the last frame and makes the two forearms shorter together.
+ * `kp`: the joints as read, `drawn`: as smoothed, `bowl`: the bowling arm (0 left, 1 right), `br`: the release frame.
+ */
+export function wristMisread(kp: Arr3, drawn: Arr3, kc: Arr2, bowl: 0 | 1, br: number, fps: number): { other: boolean[]; bowling: boolean[] } {
+  const T = kp.length, out = [new Array<boolean>(T).fill(false), new Array<boolean>(T).fill(false)];   // left, right
+  const res = { other: out[1 - bowl], bowling: out[bowl] };
+  const m = WRIST.on && T >= 3 ? clipMeasures(kp, kc, fps) : null;
+  if (!m) return res;
+  const ARM = [[5, 7, 9], [6, 8, 10]], [, , wrB] = ARM[bowl], [, elO, wrO] = ARM[1 - bowl];
+  const jumps = ARM.map(([sh, , wr]) => Array.from({ length: T }, (_, t) => {
+    if (t < 1 || t + 1 >= T) return false;
+    const [a, q, b] = [t - 1, t, t + 1].map((u) => [kp[u][wr][0] - kp[u][sh][0], kp[u][wr][1] - kp[u][sh][1]]);
+    const off = d2(q, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+    return kc[t][wr] < WRIST.jumpConf && off > WRIST.jump * m.F0 * m.r[t] && off > d2(a, b);
+  }));
+  const last = br + Math.max(1, Math.round(WRIST.copyS * fps));
+  for (let t = 0; t < T; t++) {
+    const p = kp[t], c = kc[t], F = m.F0 * m.r[t], TL = m.TL * m.r[t];
+    ARM.forEach(([, , wr], a) => {
+      const surer = (u: number) => u >= 0 && u < T && jumps[a][u] && kc[u][wr] < c[wr];   // (the neighbour is the misread one)
+      if (d2(p[wr], drawn[t][wr]) > WRIST.pull * F || (jumps[a][t] && !surer(t - 1) && !surer(t + 1))) out[a][t] = true;
+    });
+    if (t > br && t <= last && c[wrB] < Math.min(IMPL.conf, c[wrO]) && Math.min(d2(p[wrB], p[wrO]), d2(p[wrB], p[elO])) < IMPL.near * TL
+      && d2(p[elO], p[wrO]) <= IMPL.bowlSane * F) out[bowl][t] = true;
+    if (t > 0) {
+      const q = kp[t - 1], [l, r] = [p[9], p[10]];
+      const saved = d2(l, q[9]) + d2(r, q[10]) - d2(r, q[9]) - d2(l, q[10]);
+      if (saved > WRIST.swap * TL && d2(r, p[7]) + d2(l, p[8]) < d2(l, p[7]) + d2(r, p[8])) out[0][t] = out[1][t] = true;
+    }
+  }
+  return res;
+}
+/** Settings of wristMisread (`pull` and `jump` in the clip's long forearm, `swap` in trunk lengths, `copyS` in seconds). */
+export const WRIST = { on: true, copyS: 0.2, pull: 0.7, jump: 1.5, jumpConf: 0.9, swap: 0.3 };

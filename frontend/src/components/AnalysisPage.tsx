@@ -36,6 +36,8 @@ const BallTracker = lazyPage(() => import("./BallTracker"));
 const OnPitch3D = lazyPage(() => import("./OnPitch3D"));
 import { FrameSource } from "../engine/video";
 import { concerns } from "../lib/sanity";
+import { armInDoubt } from "../lib/shown";
+import { useBackCloses } from "../lib/backCloses";
 
 const STAGES = [
   ["probe", "Reading your video", "Checking the frame rate and looking for camera cuts."],
@@ -335,18 +337,21 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
   // mark. "none": it was looked for and nothing of known size was found at both ends (a net with no stumps, say).
   const [autoPitch, setAutoPitch] = useState<"idle" | "running" | "none">("idle");
   const blocked = doubts.some((c) => c.level === "block");
+  // the bowling arm is not settled: asked at the top of the page, and nothing that puts the ball in a hand opens first
+  const askArm = armInDoubt(result);
   const openedTrack = useRef(false);
   useEffect(() => {
     if (!openTrack || openedTrack.current) return;
     openedTrack.current = true;
     // (as the button: not on a clip the page will not vouch for)
-    if (result.events.br && api.hasVideo(id) && result.view.view !== "side_on" && !blocked) setTrack(true);
-  }, [openTrack, result, id, blocked]);
+    if (result.events.br && api.hasVideo(id) && result.view.view !== "side_on" && !blocked && !askArm) setTrack(true);
+    else if (askArm) openedTrack.current = false;   // (once it is answered)
+  }, [openTrack, result, id, blocked, askArm]);
   const metaNow = useRef(meta);
   metaNow.current = meta;
   useEffect(() => {
     // (not re-run when the measurement it saves arrives: it goes on from the pitch to the ball in one go)
-    if (MODE !== "browser" || !result || result.view.view !== "behind" || !result.events.br || !api.hasVideo(id) || metaNow.current?.onpitch || blocked) return;
+    if (MODE !== "browser" || !result || result.view.view !== "behind" || !result.events.br || !api.hasVideo(id) || metaNow.current?.onpitch || blocked || askArm) return;
     const key = `seamly:onpitch-auto:${id}:${result.frames.start}-${result.events.br.frame}`;
     try { if (localStorage.getItem(key)) { setAutoPitch("none"); return; } } catch { /* no storage */ }
     let alive = true, opened: FrameSource | null = null;
@@ -355,7 +360,7 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
       (async () => {
         const [{ autoCamera }, { measureWithDoubt, recordOnPitch }] = await Promise.all([import("../lib/autocam"), import("../lib/onpitch")]);
         const blob = await (await fetch(api.videoUrl(id))).blob();
-        const fs = await FrameSource.open(blob, 1e9);
+        const fs = await FrameSource.open(blob, 1e9, result.video.reader ?? 1);
         opened = fs;
         const k = Math.min(1, 1920 / fs.info.width), w = Math.round(fs.info.width * k), h = Math.round(fs.info.height * k);
         const c = document.createElement("canvas"); c.width = w; c.height = h;
@@ -379,7 +384,7 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
         if (next.track) return;
         // (a camera worked out from the bowler's end alone knows the far end poorly: the ball is followed only when
         // the batter's wicket was found too, or the whole crease pattern was)
-        if (found.how === "near creases" && !found.far?.length) { dbg?.("ball: not looked for (the far end was not found; the bowler's end alone does not fix it: a broadcast spinner came out 17% slow that way)"); return; }
+        if (found.how === "stumps" || (found.how === "near creases" && !found.far?.length)) { dbg?.("ball: not looked for (the pitch was found from the wickets alone, or from the bowler's end alone: neither fixes its length well enough for a speed nobody checks)"); return; }
         const T = await import("../lib/tracker"), { solveCameraPoints, isCamera, worldOf } = await import("../lib/camcal"), { trackingMarks } = await import("../lib/autocam");
         const tMarks = trackingMarks(found.marks, found.far);
         const tCam = found.far ? solveCameraPoints(tMarks.map((q) => ({ world: worldOf(q), px: q.px })), w, h) : m.cam;
@@ -404,9 +409,20 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
       })().catch(() => { if (alive) setAutoPitch("none"); });
     }, 1200);
     return () => { alive = false; clearTimeout(timer); opened?.close(); };
-  }, [id, result, blocked]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, result, blocked, askArm]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [bio, setBio] = useState(false);   // the 3D bio-mech replay, over the page
   const bioBtn = useRef<HTMLButtonElement>(null);
+  useBackCloses(bio || face || track || pitch !== null, () => { setBio(false); setFace(false); setTrack(false); setPitch(null); });
+  const askRef = useRef<HTMLDivElement>(null);
+  const [pickArm, setPickArm] = useState(false);   // the header's arm chip was pressed: the two arms to choose from
+  /** Open a view that puts the ball in a hand, once the hand is known. */
+  const withArm = (open: () => void) => {
+    setPlaying(false);
+    if (!askArm) { open(); return; }
+    scrollToEl(askRef.current);
+    askRef.current?.querySelector("button")?.focus({ preventScroll: true });
+    flash("First say which arm bowls.", true);
+  };
   const [speed, setSpeed] = useState(0.25);
   const [loop, setLoop] = useState(true);
   const [tab, setTab] = useState<Tab>(initialTab ?? "coach");
@@ -458,15 +474,8 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
     setTab("coach");
     scrollToEl(tabsRef.current);
   };
-  const openSettings = () => {
-    setTab("settings");
-    scrollToEl(tabsRef.current);
-  };
   const armLabel = result.bowling_arm.arm === "right" ? "Right-arm" : "Left-arm";
   const armUnsure = result.bowling_arm.source !== "user" && result.bowling_arm.confidence < 0.7;
-  // ask outright when the cues disagree; from behind or front-on (where arm cues are weakest) a 3-to-1 split counts too
-  const askArm = result.bowling_arm.source !== "user"
-    && (result.bowling_arm.confidence < 0.5 || (result.view.view !== "side_on" && result.bowling_arm.confidence <= 0.5));
   const fileBase = `seamly-${(meta.name || "delivery").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "delivery"}`;
   const ext = ({ "video/quicktime": "mov", "video/webm": "webm", "video/x-matroska": "mkv", "video/x-msvideo": "avi", "video/avi": "avi", "video/x-m4v": "m4v" } as Record<string, string>)[meta.input_type ?? ""] ?? "mp4";
   const videoName = `${fileBase}-original.${ext}`;
@@ -597,7 +606,9 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
   // next clip of them doesn't have to guess
   const confirmArm = async (arm: "left" | "right") => {
     const who = ins?.player;
-    await recompute({ bowling_arm: arm }, `${arm === "right" ? "Right" : "Left"}-arm${arm === result.bowling_arm.arm ? " confirmed" : " — results updated"}${who ? `, and saved to ${who.name}'s profile` : ""}`);
+    const done = await recompute({ bowling_arm: arm }, `${arm === "right" ? "Right" : "Left"}-arm${arm === result.bowling_arm.arm ? " confirmed" : " — results updated"}${who ? `, and saved to ${who.name}'s profile` : ""}`);
+    if (!done) return;
+    setPickArm(false);
     if (who) await api.updatePlayer(who.id, { arm }).catch(() => undefined);
   };
 
@@ -665,16 +676,22 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
                 title={result.view.oblique ? "The camera is at an angle to the pitch, so knee, trunk, stride, side-bend and alignment aren't rated" : undefined}>
                 {VIEW_LABEL[result.view.view]}{result.view.oblique ? " · angled" : ""}
               </span>
-              {armUnsure ? (
-                <button type="button" className="chip warn" onClick={openSettings}
-                  title={`Detected from the video with ${Math.round(result.bowling_arm.confidence * 100)}% agreement between cues. Click to check or set it.`}>
-                  {armLabel}?
-                </button>
-              ) : (
-                <span className="chip" title={result.bowling_arm.source === "user" ? "Set by you" : "Detected from the video"}>{armLabel}</span>
-              )}
+              <button type="button" className={`chip ${armUnsure ? "warn" : ""}`} aria-expanded={pickArm} aria-controls="arm-pick" onClick={() => setPickArm((v) => !v)}
+                title={`${result.bowling_arm.source === "user" ? "Set by you" : `Detected from the video with ${Math.round(result.bowling_arm.confidence * 100)}% agreement between cues`}. Click to change it.`}>
+                {armLabel}{armUnsure ? "?" : ""} <IChevronDown size={12} />
+              </button>
               <span className="chip">{fmt(result.fps_real)} fps</span>
             </div>
+            {pickArm && (
+              <div className="arm-pick" id="arm-pick" role="group" aria-label="Which arm does this bowler bowl with?">
+                <span>Bowls with the</span>
+                {(["right", "left"] as const).map((a) => (
+                  <button key={a} type="button" className={`btn sm ${result.bowling_arm.arm === a ? "active" : ""}`} aria-pressed={result.bowling_arm.arm === a} disabled={busy}
+                    onClick={() => (result.bowling_arm.arm === a && !askArm ? setPickArm(false) : void confirmArm(a))}>{a} arm</button>
+                ))}
+                {busy && <span className="spinner sm" />}
+              </div>
+            )}
           </div>
           <div className="an-actions">
             {others.length > 0 && (
@@ -685,18 +702,17 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
             )}
             <button className="btn" onClick={() => go(`/r/${id}`)}><IFile size={15} /> Report</button>
             <ShareSummary meta={meta} result={result} ins={ins} fileBase={fileBase} />
-            <button ref={bioBtn} className="btn" onClick={() => { setPlaying(false); setBio(true); }} disabled={doubts.some((c) => c.level === "block")}
+            <button ref={bioBtn} className="btn" onClick={() => withArm(() => setBio(true))} disabled={doubts.some((c) => c.level === "block")}
               title={doubts.some((c) => c.level === "block") ? "Not available: this analysis didn't find a usable delivery (see the note above)" : "The delivery replayed in 3D, broadcast style: a skeleton on the pitch, the arm's speed, and the numbers at each key moment"}><ICube size={15} /> 3D replay</button>
-            <button ref={faceBtn} className="btn" onClick={() => { setPlaying(false); setFace(true); }} disabled={!result.events.br || doubts.some((c) => c.level === "block")}
+            <button ref={faceBtn} className="btn" onClick={() => withArm(() => setFace(true))} disabled={!result.events.br || doubts.some((c) => c.level === "block")}
               title="Stand at the batter's end and face this delivery in 3D, in real time: the ball's flight from this release point, and what the release is worth"><IEye size={15} /> Face it</button>
             {MODE === "browser" && (
-              <button ref={trackBtn} className={`btn ${meta.track ? "has" : ""}`} onClick={() => { setPlaying(false); setTrack(true); }} disabled={!result.events.br || !api.hasVideo(id) || doubts.some((c) => c.level === "block")}
+              <button ref={trackBtn} className={`btn ${meta.track ? "has" : ""}`} onClick={() => withArm(() => setTrack(true))} disabled={!result.events.br || !api.hasVideo(id) || doubts.some((c) => c.level === "block")}
                 title="Measure this ball's real flight from the video: mark the pitch, and the ball is found frame by frame. Speed, where it pitched, swing, and whether it was hitting the stumps"><ITarget size={15} /> {meta.track ? `Ball tracked · ${Math.round(meta.track.kmh)} km/h` : "Track the ball"}</button>
             )}
             {MODE === "browser" && result.view.view !== "side_on" && (
               <button ref={pitchBtn} className={`btn ${meta.onpitch ? "has" : ""}`} disabled={!result.events.br || !api.hasVideo(id) || doubts.some((c) => c.level === "block")}
-                onClick={async () => {
-                  setPlaying(false);
+                onClick={() => withArm(async () => {
                   if (meta.onpitch) { setPitch("view"); return; }
                   // a ball tracked on this clip has the pitch marked already: the same marks serve
                   if (meta.track?.marks?.length) {
@@ -705,7 +721,7 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
                   if (autoPitch === "running") { flash("Still finding the pitch in this clip: a few seconds more."); return; }
                   flash("The creases could not be made out in this clip on their own. If both wickets are in the picture, tap the foot and top of the middle stump at each end.", true);
                   setPitch("marks");
-                }}
+                })}
                 title="The delivery rebuilt in real metres on the pitch: where each foot landed, where the ball left the hand, the stride and the bowler's height, measured against the stumps and creases"><ICube size={15} /> {meta.onpitch?.release ? `On the pitch · ${(meta.track?.measured && meta.track.releaseP && Math.abs(meta.track.releaseP[1] - meta.onpitch.release[1]) < 0.25 ? meta.track.releaseP[1] : meta.onpitch.release[1]).toFixed(2)} m release` : autoPitch === "running" ? "Finding the pitch…" : "On the pitch 3D"}</button>
             )}
             <ClipMaker meta={meta} result={result} ins={ins} fileBase={fileBase} frame={frame}
@@ -731,11 +747,11 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
           </div>
         )}
         {askArm && (
-          <div className="notice warn" style={{ marginBottom: 14 }}>
+          <div className="notice warn" ref={askRef} style={{ marginBottom: 14, scrollMarginTop: 70 }}>
             <IAlert size={16} />
             <div>
               <b>Is this a {armLabel.toLowerCase()} bowler?</b> The video doesn't make the bowling arm clear, and everything else
-              (release, angles, coaching) depends on it.
+              (release, angles, coaching) depends on it, so nothing is rated until you say.
               <div className="row wrap" style={{ gap: 8, marginTop: 10 }}>
                 <button type="button" className="btn sm" disabled={busy} onClick={() => confirmArm(result.bowling_arm.arm)}>Yes, {armLabel.toLowerCase()}</button>
                 <button type="button" className="btn sm" disabled={busy} onClick={() => confirmArm(result.bowling_arm.arm === "right" ? "left" : "right")}>
@@ -769,7 +785,7 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
                 {o.stature && <span><em>Height</em> {o.stature[0].toFixed(2)} m</span>}
                 {o.runup && <span><em>Run-up</em> {Math.round(o.runup[0])} km/h</span>}
                 {meta.track && <span><em>Ball</em> {Math.round(meta.track.kmh)} km/h</span>}
-                <button type="button" className="btn sm" onClick={() => { setPlaying(false); setPitch("view"); }}><ICube size={14} /> See it in 3D</button>
+                <button type="button" className="btn sm" onClick={() => withArm(() => setPitch("view"))}><ICube size={14} /> See it in 3D</button>
               </>); })()
               : autoPitch === "running" ? <span><span className="pulse" /> Finding the pitch in this clip and measuring on it: nothing to mark.</span>
               : <span>The crease lines at the bowler's end could not be made out in this clip, so there is nothing of known size to measure against. A clip from behind the bowler's arm with the bowling and popping creases clear in the picture measures itself: release point, feet, stride and height in real metres.</span>}
@@ -847,7 +863,7 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
           </div>
           <div role="tabpanel" id="tab-panel" aria-labelledby={`tab-${tab}`}>
           <ErrorBoundary label="This tab">
-          {tab === "coach" && <CoachingPanel result={result} ins={ins} onJump={(k) => jumpTo(k as EventKey)} age={ins?.player?.age_group} style={ins?.player?.style} />}
+          {tab === "coach" && <CoachingPanel result={result} ins={ins} armPending={askArm} onJump={(k) => jumpTo(k as EventKey)} age={ins?.player?.age_group} style={ins?.player?.style} />}
           {tab === "metrics" && <MetricsPanel result={result} selected={selMetric} onSelect={(k, evKey) => {
             const on = k !== selMetric;
             setSelMetric(on ? k : null);
@@ -859,7 +875,8 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
           }} />}
           {tab === "charts" && <Charts result={result} frame={frame} onSeek={(f) => { setPlaying(false); setFrame(f); }} />}
           {tab === "frame" && <Inspector result={result} frame={frame} onSetEvent={setEvent} busy={busy} />}
-          {tab === "plan" && (ins ? <PlanPanel id={id} ins={ins} onUpload={uploadRetest} />
+          {tab === "plan" && (askArm ? <div className="notice warn"><IAlert size={16} /> <div>The plan is built from what this action needs, and that depends on which arm bowls. Answer the question at the top of the page first.</div></div>
+            : ins ? <PlanPanel id={id} ins={ins} onUpload={uploadRetest} />
             : insErr ? (
               <div className="notice warn"><IAlert size={16} /> <div>Couldn't build the practice plan ({insErr}). <button className="btn sm" onClick={() => setInsTry((n) => n + 1)}>Try again</button></div></div>
             ) : <div className="skeleton-box" style={{ height: 240 }} />)}
@@ -871,7 +888,7 @@ function Dashboard({ id, meta, result, setResult, setMeta, go, reload, initialTa
       </main>
       {bio && result && meta && (
         <Suspense fallback={null}>
-          <BioReplay id={id} result={result} name={meta.name ?? "delivery"} others={others.map((m) => ({ id: m.id, name: m.name ?? "delivery" }))} onClose={() => { setBio(false); requestAnimationFrame(() => bioBtn.current?.focus({ preventScroll: true })); }} />
+          <BioReplay id={id} result={result} name={meta.name ?? "delivery"} onArm={confirmArm} busy={busy} others={others.map((m) => ({ id: m.id, name: m.name ?? "delivery" }))} onClose={() => { setBio(false); requestAnimationFrame(() => bioBtn.current?.focus({ preventScroll: true })); }} />
         </Suspense>
       )}
       {face && result && meta && (

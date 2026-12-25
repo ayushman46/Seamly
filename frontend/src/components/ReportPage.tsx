@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { AnalysisMeta, AnalysisResult, EventKey, Insights } from "../types";
-import { closeShown, notDelivery, shownRating, shownTips } from "../lib/shown";
+import { armInDoubt, closeShown, holdForArm, notDelivery, shownRating, shownTips } from "../lib/shown";
 import { COCO_EDGES, EVENTS, EVENT_HEX, RATING_LABEL, TECHNIQUE_HELP, VIEW_LABEL } from "../lib/constants";
 import { DATE_LOCALE, clamp, fmt, unitLabel } from "../lib/format";
 import { LogoMark } from "./Brand";
@@ -37,8 +37,10 @@ export default function ReportPage({ id, go }: { id: string; go: (to: string) =>
     );
   }
   if (!data) return <main className="report" id="main" tabIndex={-1} aria-busy="true"><p className="rp-note">Preparing the report…</p></main>;
-  const { meta, result: r } = data;
+  const { meta } = data, r = holdForArm(data.result);
   const c = r.coaching;
+  // the bowling arm is not settled: nothing is rated or advised on (the readings are kept, as unrated)
+  const armOpen = armInDoubt(r) && !notDelivery(r);
   const measured = r.metrics.filter((m) => m.value !== null && m.reliability === "measured");
   const estimates = r.metrics.filter((m) => m.reliability === "estimate");
   return (
@@ -54,7 +56,7 @@ export default function ReportPage({ id, go }: { id: string; go: (to: string) =>
           {ins?.player && <div className="rp-player">{ins.player.name} · {AGE_LABEL[ins.player.age_group] ?? ins.player.age_group}</div>}
           <div className="rp-sub">
             {new Date(meta.created * 1000).toLocaleDateString(DATE_LOCALE, { day: "numeric", month: "short", year: "numeric" })} · {VIEW_LABEL[r.view.view]}{r.view.oblique ? " (at an angle)" : ""} · {r.bowling_arm.arm === "right" ? "Right-arm" : "Left-arm"}
-            {r.bowling_arm.source !== "user" && r.bowling_arm.confidence < 0.7 ? " (detected, not certain)" : ""} ·{" "}
+            {r.bowling_arm.source !== "user" && r.bowling_arm.confidence < 0.7 ? armOpen ? " (not confirmed)" : " (detected, not certain)" : ""} ·{" "}
             {fmt(r.fps_real)} fps · stature {r.skeleton.stature_m.toFixed(2)} m ({r.skeleton.height_source === "user" ? "entered" : "assumed"})
           </div>
         </div>
@@ -86,7 +88,8 @@ export default function ReportPage({ id, go }: { id: string; go: (to: string) =>
 
       <section>
         <h2>Top priorities</h2>
-        {c.priorities.length === 0 && <p>{notDelivery(r) ? "This does not look like a bowling delivery, so nothing is rated." : "Nothing stands out beyond what one camera can measure."}</p>}
+        {armOpen && <p>The video does not make the bowling arm clear, and every reading depends on it, so nothing is rated. Confirm the arm on the analysis page, then open this report again.</p>}
+        {c.priorities.length === 0 && !armOpen && <p>{notDelivery(r) ? "This does not look like a bowling delivery, so nothing is rated." : "Nothing stands out beyond what one camera can measure."}</p>}
         <ol className="rp-prio">
           {c.priorities.map((p) => (
             <li key={p.key}>
@@ -133,7 +136,7 @@ export default function ReportPage({ id, go }: { id: string; go: (to: string) =>
         </table></div>
         {estimates.length > 0 && (
           <p className="rp-note">
-            Not rated (not measurable from this camera angle, or resting on an estimated event): {estimates.map((m) => m.label).join(", ")}.
+            Not rated ({armOpen ? "the bowling arm is not confirmed" : "not measurable from this camera angle, or resting on an estimated event"}): {estimates.map((m) => m.label).join(", ")}.
           </p>
         )}
       </section>
@@ -152,7 +155,7 @@ export default function ReportPage({ id, go }: { id: string; go: (to: string) =>
         );
       })()}
 
-      {ins?.back_health && (
+      {ins?.back_health && !armOpen && (
         <section>
           <h2>Back-health check</h2>
           <ul className="rp-list">

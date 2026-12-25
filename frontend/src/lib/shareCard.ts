@@ -6,6 +6,7 @@ import type { AnalysisMeta, AnalysisResult, Insights } from "../types";
 import { COCO_EDGES } from "./constants";
 import { AGE_LABEL } from "./player";
 import { dateTime } from "./format";
+import { armInDoubt } from "./shown";
 
 const W = 1080, H = 1350, PAD = 64;
 const C = { bg: "#0b0b0c", card: "#151517", line: "#2d2d32", text: "#f4f4f5", muted: "#a1a1aa", faint: "#8b8b93", accent: "#3ddc97",
@@ -139,8 +140,8 @@ export async function renderShareCard(meta: AnalysisMeta, r: AnalysisResult, ins
   // verdict and the top fixes
   let y = IY + IH + 66;
   ctx.fillStyle = C.text; ctx.font = `700 36px ${FONT}`;
-  y = wrap(ctx, ins?.summary.headline ?? (r.coaching.priorities[0]?.headline ?? "Analysis complete."), PAD, y, W - 2 * PAD, 46, 2) + 12;
-  const fixes = (ins?.summary.fixes ?? []).slice(0, 2);
+  y = wrap(ctx, armInDoubt(r) ? "Bowling arm not confirmed, so nothing is rated." : ins?.summary.headline ?? (r.coaching.priorities[0]?.headline ?? "Analysis complete."), PAD, y, W - 2 * PAD, 46, 2) + 12;
+  const fixes = (armInDoubt(r) ? [] : ins?.summary.fixes ?? []).slice(0, 2);
   for (const [i, f] of fixes.entries()) {
     ctx.fillStyle = C.accent; ctx.beginPath(); ctx.arc(PAD + 18, y - 10, 18, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = C.bg; ctx.font = `800 20px ${FONT}`; ctx.textAlign = "center"; ctx.fillText(String(i + 1), PAD + 18, y - 3); ctx.textAlign = "left";
@@ -150,7 +151,7 @@ export async function renderShareCard(meta: AnalysisMeta, r: AnalysisResult, ins
     y = wrap(ctx, `“${f.cue}”`, PAD + 52, y + 2, W - 2 * PAD - 52, 32, 2) + 18;
   }
   // what's working, when there is room above the footer
-  const working = (ins?.summary.working?.length ? ins.summary.working : r.coaching.strengths).slice(0, 2);
+  const working = armInDoubt(r) ? [] : (ins?.summary.working?.length ? ins.summary.working : r.coaching.strengths).slice(0, 2);
   if (working.length && y < H - 200) {
     ctx.fillStyle = C.accent; ctx.font = `700 22px ${FONT}`; ctx.fillText("WORKING WELL", PAD, y + 8);
     ctx.fillStyle = C.muted; ctx.font = `500 26px ${FONT}`;

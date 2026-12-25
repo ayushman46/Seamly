@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { api } from "../api";
 import type { AnalysisResult } from "../types";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { J, armSpeed, buildMotion, gaussian, kineticChain, swingPlane, velocityAt, replayScript, replayState, sampleJoints, sampleTrack, sides, speedColor, LANDING_X, type Callout, type V3 } from "../lib/biomech";
+import { J, armSpeed, buildMotion, gaussian, kineticChain, swingPlane, velocityAt, videoSide, replayScript, replayState, sampleJoints, sampleTrack, sides, speedColor, LANDING_X, type Callout, type V3 } from "../lib/biomech";
 import { BoneBody, SimpleBody, loadBones, type Body, type BoneData, type Limb } from "../lib/bones";
 import { clipExt, clipMime } from "../lib/clip";
 import { buildPitch, skyTexture } from "../lib/pitchScene";
@@ -21,8 +21,10 @@ const SUB = 8;   // ribbon samples per video frame
 const COCO_LIMBS: [number, number, "b" | "f" | "t"][] = [[5, 7, "t"], [7, 9, "t"], [6, 8, "t"], [8, 10, "t"], [5, 6, "t"], [5, 11, "t"], [6, 12, "t"],
   [11, 12, "t"], [11, 13, "t"], [13, 15, "t"], [12, 14, "t"], [14, 16, "t"]];
 
-export default function BioReplay({ id, result, name, others = [], onClose }: {
+export default function BioReplay({ id, result, name, others = [], onArm, busy = false, onClose }: {
   id: string; result: AnalysisResult; name: string; onClose: () => void;
+  onArm?: (arm: "left" | "right") => Promise<unknown>;   // the viewer says which arm bowls (the replay is then rebuilt)
+  busy?: boolean;
   others?: { id: string; name: string }[];   // other analyses that can stand in the scene as a ghost, to compare
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -33,6 +35,9 @@ export default function BioReplay({ id, result, name, others = [], onClose }: {
   const frames = motion.joints;
   // the arm's speed, eased over time so the ribbon's colour flows
   const speeds = useMemo(() => gaussian(armSpeed(result), 0.02 * Math.max(1, result.fps_real || result.fps)), [result]);
+  const [askArm, setAskArm] = useState(false);   // "Ball in the wrong hand?" was pressed
+  // the non-bowling arm where the camera did not see it (hidden behind the body): an estimate, drawn faint
+  const anyLost = useMemo(() => !!result.arm_lost?.some((q) => q[0] || q[1]), [result]);
   const time = useRef(0);
   const playingRef = useRef(true);
   const user = useRef({ az: 0, el: 0 });
@@ -63,6 +68,7 @@ export default function BioReplay({ id, result, name, others = [], onClose }: {
   const [rec, setRec] = useState<"idle" | "recording" | "done">("idle");
   const [clip, setClip] = useState<{ url: string; file: File } | null>(null);
   const recRef = useRef<{ rec: MediaRecorder; chunks: Blob[] } | null>(null);
+  const right = result.bowling_arm.arm === "right";
   const portrait = useMemo(() => typeof window !== "undefined" && window.innerWidth < window.innerHeight * 0.8, []);
   // full HD on a screen that can show it; the picture's own sizes all scale with it
   const big = useMemo(() => typeof window !== "undefined" && window.innerWidth * (window.devicePixelRatio || 1) >= 1500, []);
@@ -123,7 +129,6 @@ export default function BioReplay({ id, result, name, others = [], onClose }: {
     Object.assign(sun.shadow.camera, { left: -3, right: 3, top: 3, bottom: -3, near: 1, far: 30 });
     sun.shadow.bias = -0.0015;
     scene.add(sun, sun.target);
-    const right = result.bowling_arm.arm === "right";
     const S = sides(right);
     buildPitch(scene, LANDING_X * (right ? -1 : 1));
     const body: Body = bones ? new BoneBody(bones) : new SimpleBody();
@@ -253,6 +258,7 @@ export default function BioReplay({ id, result, name, others = [], onClose }: {
     for (let f = f0; f < result.frames.end; f++) { const im = new Image(); im.src = api.frameUrl(id, f); imgs.set(f, im); }
     const vw = result.video.width * result.display_scale, vh = result.video.height * result.display_scale;
     const kp = result.keypoints2d.xy, kc = result.keypoints2d.conf;
+    const otherArm = right ? [5, 7, 9] : [6, 8, 10];
     const bow = right ? [6, 8, 10] : [5, 7, 9], frontLeg = right ? [11, 13, 15] : [12, 14, 16];
     // the video fills the picture, zoomed in so a small (broadcast) bowler stands about half its height, and follows
     // the bowler smoothly
@@ -428,9 +434,13 @@ export default function BioReplay({ id, result, name, others = [], onClose }: {
       ctx.lineCap = "round"; ctx.lineWidth = 3 * k;
       for (const [a2, b2] of COCO_LIMBS) {
         if (kc[t][a2] < 0.25 || kc[t][b2] < 0.25) continue;
+        // (dashed where it is an estimate, as on the video player)
+        const lost = result.arm_lost?.[t], guess = !!lost && ((a2 === otherArm[0] && b2 === otherArm[1] && !!lost[0]) || (a2 === otherArm[1] && b2 === otherArm[2] && !!(lost[0] || lost[1])));
         const isBow = bow.includes(a2) && bow.includes(b2), isFront = frontLeg.includes(a2) && frontLeg.includes(b2);
         ctx.strokeStyle = isBow ? "#f472b6" : isFront ? "#34d399" : "rgba(20,24,32,0.9)";
+        if (guess) ctx.setLineDash([5 * k, 6 * k]);
         ctx.beginPath(); ctx.moveTo(KP[a2][0] * s + fx, KP[a2][1] * s + fy); ctx.lineTo(KP[b2][0] * s + fx, KP[b2][1] * s + fy); ctx.stroke();
+        if (guess) ctx.setLineDash([]);
       }
       for (let j = 5; j < 17; j++) {
         if (kc[t][j] < 0.25) continue;
@@ -597,13 +607,18 @@ export default function BioReplay({ id, result, name, others = [], onClose }: {
       if (st.video < 1) {
         sampleJoints(frames, st.tf, P);
         body.update(P, hingeTracks.map((tr) => sampleTrack(tr, st.tf)));
+        if (anyLost) {
+          const i0 = Math.max(0, Math.min(T - 1, Math.floor(st.tf))), a0 = result.arm_lost![i0], a1 = result.arm_lost![Math.min(T - 1, i0 + 1)] ?? a0, u = st.tf - i0;
+          const seen = (q: number[] | undefined, low: boolean) => (q && (q[0] || (low && q[1])) ? 0.32 : 1);
+          body.dim(right ? "l" : "r", seen(a0, false) * (1 - u) + seen(a1, false) * u, seen(a0, true) * (1 - u) + seen(a1, true) * u);
+        }
         [P[J.rAnkle], P[J.lAnkle], P[J.pelvis]].forEach((q, i) => {
           blobs[i].position.set(q[0], 0.012 + i * 0.001, q[2] + (i < 2 ? -0.05 : 0));
           (blobs[i].material as THREE.MeshBasicMaterial).opacity = i < 2 ? 0.75 * Math.max(0, 1 - (q[1] - 0.08) / 0.45) : 0.32;
         });
         tintFor(st.callout > 0.08 ? st.segment.callouts : []);
         // the camera circles the hips; a drag adds to the shot's angle
-        const open = right ? -1 : 1, vw2 = viewRef.current;
+        const open = videoSide(result), vw2 = viewRef.current;
         // the viewer's camera: beside the bowler, behind the arm, from above, or where the batter stands (a long lens down the pitch)
         const fixed = vw2 === "side" ? { az: 90 * open, el: 5, dist: 5.2, fov: 0 } : vw2 === "behind" ? { az: 8 * open, el: 12, dist: 6, fov: 0 }
           : vw2 === "top" ? { az: 0.1, el: 82, dist: 7.5, fov: 0 } : vw2 === "batter" ? { az: 180 - 2 * open, el: 3.2, dist: 17.5, fov: 9 } : null;
@@ -695,7 +710,7 @@ export default function BioReplay({ id, result, name, others = [], onClose }: {
       renderer.forceContextLoss();
       imgs.forEach((im) => { im.src = ""; });
     };
-  }, [id, result, motion, frames, speeds, script, W, H, portrait, bones, ghost]);
+  }, [id, result, anyLost, motion, frames, speeds, script, W, H, portrait, bones, ghost]);
 
   // drag on the picture to look round the bowler; double-click puts the camera back
   const drag = useRef<{ x: number; y: number } | null>(null);
@@ -769,6 +784,16 @@ export default function BioReplay({ id, result, name, others = [], onClose }: {
               </div>
               <button type="button" className={"btn sm" + (vectors ? " on" : "")} aria-pressed={vectors} onClick={() => setVectors((v) => !v)}
                 title="The plane the bowling arm comes over in, and the hand's velocity as an arrow">Swing plane</button>
+              {onArm && (askArm ? (
+                <div className="bio-arm" role="group" aria-label="Which arm does this bowler bowl with?">
+                  <span>Bowls with the</span>
+                  {(["right", "left"] as const).map((a) => (
+                    <button key={a} type="button" className={"btn sm" + (right === (a === "right") ? " on" : "")} aria-pressed={right === (a === "right")} disabled={busy || rec === "recording"}
+                      onClick={() => { if (right === (a === "right")) { setAskArm(false); return; } void onArm(a).finally(() => setAskArm(false)); }}>{a} arm</button>
+                  ))}
+                  {busy && <span className="spinner sm" />}
+                </div>
+              ) : <button type="button" className="btn sm" disabled={rec === "recording"} onClick={() => setAskArm(true)}>Ball in the wrong hand?</button>)}
               {others.length > 0 && (
                 <label className="bio-ghost">
                   <span>Compare in 3D</span>
@@ -789,7 +814,7 @@ export default function BioReplay({ id, result, name, others = [], onClose }: {
             )}
             <p className="faint bio-note">
               Drag the picture to look round the bowler (double-click to reset). The 3D body is estimated from the video and its run through the crease
-              is rebuilt from the foot contacts{motion.assumed ? " (from behind or in front the camera can't see along the pitch, so the run-in speed and the stride's length are assumed)" : ""}; the pitch is drawn for scale; the numbers shown are the ones this clip measured (≈ marks a 3D estimate). Bone shapes: OpenSim full-body model (Rajagopal et al. 2016).
+              is rebuilt from the foot contacts{motion.assumed ? " (from behind or in front the camera can't see along the pitch, so the run-in speed and the stride's length are assumed)" : ""}; the pitch is drawn for scale. One camera does not see depth, so hands that meet in front of the body can be drawn apart{result.view.view === "side_on" ? "" : ", and the hand can stand lower or higher than the release height read on the video"}.{anyLost ? " The other arm is drawn faint, and dashed on the video, where the camera did not see it: its place there is a guess." : ""} The numbers shown are the ones this clip measured (≈ marks a 3D estimate). Bone shapes: OpenSim full-body model (Rajagopal et al. 2016).
             </p>
           </>
         )}
