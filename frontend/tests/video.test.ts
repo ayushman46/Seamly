@@ -18,6 +18,12 @@ describe("the times of a file's pictures", () => {
     const cut = pictureTimes(at30(20), { start: 10 / 30, empty: 0 });
     expect(cut.t0).toBeCloseTo(0, 9); near(cut.times, at30(10));
   });
+  it("with an edit list starting at 0 and a later first picture (B-frames) that picture still shows at 0", () => {
+    const r = pictureTimes([2 / 30, 5 / 30, 3 / 30, 4 / 30, 6 / 30], { start: 0, empty: 0 });
+    expect(r.t0).toBe(0); near(r.times, at30(5));
+    // (listed piece by piece: not measured, the picture's own time still counts)
+    expect(pictureTimes(at30(5, 2 / 30), { start: 0, empty: 0, pieces: true }).t0).toBeCloseTo(2 / 30, 9);
+  });
 });
 
 describe("a file whose frames are listed piece by piece", () => {

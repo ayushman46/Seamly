@@ -11,7 +11,7 @@ const cm = (m: number) => `${Math.round(Math.abs(m) * 100)} cm`;
 export function ballRows(track: TrackRecord | null | undefined, onpitch: OnPitchRecord | null | undefined): BallRow[] {
   const rows: BallRow[] = [];
   if (track) {
-    const how = track.unchecked ? "tracked with no help, not checked by eye" : "the ball followed frame by frame from the video";
+    const how = track.recheck ? "the arm or the release was changed since this was checked: track the ball again" : track.unchecked ? "tracked with no help, not checked by eye" : "the ball followed frame by frame from the video";
     rows.push({ label: "Ball speed out of the hand", value: `${Math.round(track.kmh)} km/h ± ${track.kmhSigma.toFixed(1)}`, note: how });
     if (typeof track.length === "number") rows.push({ label: "Pitched", value: `${track.length.toFixed(1)} m from the batter's stumps`, note: lengthName(track.length).toLowerCase() });
     if (typeof track.line === "number") rows.push({ label: "Line where it pitched", value: Math.abs(track.line) <= ON_STUMPS ? "on the stumps" : `${cm(track.line)} to the ${track.line < 0 ? "left" : "right"} of middle stump`, note: "as the bowler sees it" });

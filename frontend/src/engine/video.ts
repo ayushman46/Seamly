@@ -35,14 +35,18 @@ export const videoInfoDict = (v: VideoInfo) => ({
 
 /** The times a file's pictures show at, counted from the first of them, and when that one shows on the player's clock.
  * `cts`: the samples' own times. `edit`: the track's edit list, when it has one: `start`, the sample time playing starts
- * from, after `empty` seconds with no picture. */
-export function pictureTimes(cts: number[], edit: { start: number; empty: number } | null): { times: number[]; t0: number } {
+ * from, after `empty` seconds with no picture; `pieces`: the file's frames are listed piece by piece. */
+export function pictureTimes(cts: number[], edit: { start: number; empty: number; pieces?: boolean } | null): { times: number[]; t0: number } {
   let ts = [...cts].sort((a, b) => a - b);
   if (edit) {
     // a clip trimmed without re-encoding still holds the frames before the cut, which are never shown: they are left
     // out, or every seek beside a skipped frame lands on its neighbour
     const from = edit.start - edit.empty, step = ts.length > 2 ? median(ts.slice(1).map((t, i) => t - ts[i])) : 0;
     const kept = ts.map((t) => t - from).filter((t) => t > edit.empty - 0.5 * step);
+    // an edit list that starts at 0 although the first picture's own time is later (B-frames): the player shows that
+    // picture at 0 all the same (measured in Chrome with the frame numbers painted in the picture; not measured, so left
+    // as it was, for a late start or a file listed piece by piece)
+    if (kept.length >= 3 && edit.start === 0 && edit.empty === 0 && !edit.pieces) return { times: kept.map((t) => t - kept[0]), t0: 0 };
     if (kept.length >= 3) ts = kept;
     else return { times: ts.map((t) => t - ts[0]), t0: 0 };
   }
@@ -109,7 +113,7 @@ async function sampleTimes(file: Blob): Promise<Read | null> {
           done = true;
           const cts = sampleSeconds(samples, (mp as unknown as { moofs?: Moof[] }).moofs ?? [], tr.id);
           // (`plain` stays as the first reader had it, drift and all: saved frame numbers were made with it)
-          resolve({ ...pictureTimes(cts, start === null ? null : { start, empty }), listed: start !== null, plain: pictureTimes(samples.map((s) => s.cts / s.timescale), null).times });
+          resolve({ ...pictureTimes(cts, start === null ? null : { start, empty, pieces: !!info.isFragmented }), listed: start !== null, plain: pictureTimes(samples.map((s) => s.cts / s.timescale), null).times });
         } else {
           done = true;
           resolve(null);

@@ -148,6 +148,14 @@ function forget(id: string) {
   for (const [k, u] of urls) if (k.startsWith(`${id}/`) && !k.startsWith(`${id}/f/`) && k !== `${id}/input`) { URL.revokeObjectURL(u); urls.delete(k); }
   for (const [k, u] of objCache) if (k.startsWith(`${id}/`)) { URL.revokeObjectURL(u); objCache.delete(k); }
 }
+/** The storage generation of each analysis as this tab last handed it over to be shown or tracked. */
+const shown = new Map<string, string>();
+/** Whether an edit made here would rest on an analysis another tab has replaced: noticed just now, or noticed earlier
+ * (by a status check, a rename, a refused edit) and the new one not fetched since. */
+async function outdated(id: string): Promise<boolean> {
+  const redone = await refresh(id), m = metas.get(id), had = shown.get(id);
+  return redone || (!!m && had !== undefined && had !== (m.gen ?? ""));
+}
 const REDONE = "This video was analysed again in another tab. Reload the page to see the new analysis before changing it.";
 
 const PUBLIC = ["id", "name", "created", "updated", "status", "progress", "stage", "stage_label", "error", "score", "grade", "view", "arm",
@@ -268,7 +276,7 @@ const meshBufs = new Map<string, { rest: ArrayBuffer; pose: ArrayBuffer }>();
  * without this a clip analysed before a fix kept showing the old answer for ever (a right-arm bowler saved as
  * left-arm went on being replayed with the ball in the wrong hand after the rule was fixed). Raise it with any change
  * to what stage B reports. */
-export const ENGINE_REV = "2026-12-25a";
+export const ENGINE_REV = "2026-12-25b";
 const refreshing = new Map<string, Promise<void>>(), stale = new Set<string>();
 async function refreshStale(id: string): Promise<void> {
   const m = metas.get(id);
@@ -417,6 +425,7 @@ async function runJob(id: string) {
     // one transaction: stage A, result and the metadata pointing at the new generation commit together
     await db.write(["stagea", "result", "meta"], (st) => { st.stagea.put(A.stageA, id); st.result.put(result, id); st.meta.put(done, id); });
     metas.set(id, done);
+    if (shown.has(id)) shown.set(id, gen);   // (run again here: the page follows it and fetches the result)
     dropUrls(id);
     for (const k of [...objCache.keys()]) if (k.startsWith(`${id}/`)) objCache.delete(k);
     results.set(id, result);
@@ -790,7 +799,7 @@ async function restore(file: Blob): Promise<{ analyses: number; players: number;
       st.result.put(r, m.id);
       st.meta.put(meta, m.id);
     });
-    metas.set(m.id, meta);
+    metas.set(m.id, meta); shown.delete(m.id);
     analyses++;
   }
   return { analyses, players, skipped, videos };
@@ -813,6 +822,7 @@ export const api = {
       const r = await loadResult(id);
       if (r) {
         await loadFiles(id, r);
+        shown.set(id, m.gen ?? "");
         return { meta: pub(requireMeta(id)), result: r };   // (loading it may have measured it again)
       }
     }
@@ -827,7 +837,9 @@ export const api = {
     const m = metas.get(id);
     if (!m || m.status !== "done") return null;
     const result = results.get(id) ?? await db.get<AnalysisResult>("result", id), video = await db.get<Blob>("blob", inputKey(id));
-    return result && video ? { meta: pub(m), result, video } : null;
+    if (!result || !video) return null;
+    shown.set(id, m.gen ?? "");   // (what is tracked next is read off this one, whatever a page showed before)
+    return { meta: pub(m), result, video };
   },
   remove: (id: string) => serial(id, async () => {
     await loadAll();
@@ -855,7 +867,7 @@ export const api = {
   recompute: (id: string, body: { events?: Partial<Record<EventKey, number | null>>; bowling_arm?: string; height_m?: number; view?: string; slowmo_factor?: number; gender?: number }) =>
     serial(id, async () => {
       await loadAll();
-      if (await refresh(id)) throw new Error(REDONE);
+      if (await outdated(id)) throw new Error(REDONE);
       const meta = requireEditable(id);
       const over: Overrides = {};
       if (body.events) over.events = body.events;
@@ -885,7 +897,7 @@ export const api = {
     }),
   reset: (id: string, eventsOnly = false) => serial(id, async () => {
     await loadAll();
-    if (await refresh(id)) throw new Error(REDONE);
+    if (await outdated(id)) throw new Error(REDONE);
     const meta = requireEditable(id);
     const keep: Overrides = eventsOnly ? Object.fromEntries(Object.entries(meta.overrides ?? {}).filter(([k]) => k !== "events")) : {};
     return applyEdit(id, keep);
@@ -1079,7 +1091,7 @@ export const api = {
   patch: async (id: string, body: { name?: string; player_id?: string | null; pace?: PaceRecord | null; crease?: CreaseRecord | null; track?: TrackRecord | null; onpitch?: OnPitchRecord | null }) => {
     await loadAll();
     // (what was measured on the frames of an analysis that has been replaced since doesn't belong to the new one)
-    if (await refresh(id) && (body.pace || body.crease || body.track || body.onpitch)) throw new Error(REDONE);
+    if (await outdated(id) && (body.pace || body.crease || body.track || body.onpitch)) throw new Error(REDONE);
     requireMeta(id);
     const f: Partial<Meta> = {};
     if ("crease" in body) {

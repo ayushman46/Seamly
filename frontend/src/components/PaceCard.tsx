@@ -188,7 +188,7 @@ export default function PaceCard({ id, result, meta, frame, onSeek, onMeta, flas
         <div>
           {meta.track && (
             <p style={{ margin: "0 0 10px", fontSize: 14 }}>
-              <b>{Math.round(meta.track.kmh)} km/h</b> out of the hand <span className="faint">± {meta.track.kmhSigma.toFixed(1)}, from the tracked flight of the ball{meta.track.unchecked ? " (tracked with no help, not checked yet)" : ""}.</span>{" "}
+              <b>{Math.round(meta.track.kmh)} km/h</b> out of the hand <span className="faint">± {meta.track.kmhSigma.toFixed(1)}, from the tracked flight of the ball{meta.track.recheck ? " (the arm or the release was changed since this was checked: track the ball again)" : meta.track.unchecked ? " (tracked with no help, not checked yet)" : ""}.</span>{" "}
               <span className="muted">Timing it over the pitch below is a second, simpler measure of the same ball.</span>
             </p>
           )}

@@ -1601,8 +1601,7 @@ right-armed from the part that was left); fragments that do not join exactly dri
 picture were ignored; beside skipped frames Chrome could show another picture. All are corrected and checked in Chrome
 against files with the frame number painted in. Analyses saved earlier open with the old numbering, so their marks still fit.
 Safari and Firefox were not run.
-Known faults left: a file whose edit list starts at zero while its first picture comes later is now read two pictures off
-(made in a test, seen in no stored clip); a fragmented file is held in memory whole while its frame list is read; and a
+Known faults left: a fragmented file is held in memory whole while its frame list is read; and a
 delivery picked in an older analysis may not be found again if the picture starts over 0.4 s after the sound.
 
 **Front-foot landing** goes back to the first frame of the same stop, not from behind and only for a descending foot: better
@@ -1614,8 +1613,9 @@ trunk lean 5. A score needs two readings clear of their lines: of the stored rea
 **Ball tracking.** With nobody watching, a pitch found from the wickets alone is refused (128 km/h read 112 +- 6), and so is
 a ball first seen over 110 ms after the release. A changed arm or release drops or re-opens the ball track.
 
-**Open.** Every pitch is taken as 22 yards (junior pitches read up to 46% fast). Slow motion left at normal speed is not
-noticed (a test for 4x and slower exists, not built). One frame's difference in the release can turn a score into no score.
+**Open.** Every pitch is taken as 22 yards (junior pitches read up to 46% fast). Slow motion left at normal speed now
+gets a tip (`slowmo.ts`: the hand rises under 8 torso lengths a second; no false alarm on 60 real-speed clips), but 2x and 3x mostly pass
+unnoticed. The Coaching tab, metric cards and report still say "Good" for a reading that is on the good side by less than its error. One frame's difference in the release can turn a score into no score.
 Of 1,466 arm-frames judged by eye by one auditor before the fixes, 81 were wrong and drawn solid; the fixes were estimated to
 leave about half. The front knee (8 to 9 degrees too straight on rendered figures) is unchanged.
 

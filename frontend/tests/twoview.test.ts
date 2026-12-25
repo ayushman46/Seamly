@@ -290,3 +290,20 @@ describe("a clip whose bowling arm is still a question", () => {
     expect(tv.summary.headline).toMatch(/arm bowls has to be confirmed/);
   });
 });
+
+describe("why the pair has no score", () => {
+  const S = (margin: number) => [metric("front_knee_br", 175, "good", ["side_on"], { margin }), metric("trunk_forward_br", 45, "good", ["side_on"], { margin }), metric("back_knee_bfc", 160, "good", ["side_on"], { margin })];
+  const R = (margin: number) => [metric("trunk_lateral_br", 30, "good", ["behind"], { margin })];
+  it("says the readings are too close to call when enough were rated but too few are clear of their line", () => {
+    const tv = twoView(clip("side_on", 60, BALL, S(90)), clip("behind", 60, BALL, R(90)), null);
+    expect(tv.score).toBeNull(); expect(tv.tooClose).toBe(true);
+    expect(tv.summary.headline).toMatch(/^Too many readings are too close to call/);
+  });
+  it("says not enough was measured when too few were rated, and neither when there is a score", () => {
+    const few = twoView(clip("side_on", 60, BALL), clip("behind", 60, BALL, R(0)), null);
+    expect(few.score).toBeNull(); expect(few.tooClose).toBe(false);
+    expect(few.summary.headline).toMatch(/^Not enough could be measured/);
+    const scored = twoView(clip("side_on", 60, BALL, S(0)), clip("behind", 60, BALL, R(0)), null);
+    expect(scored.score).not.toBeNull(); expect(scored.tooClose).toBe(false);
+  });
+});

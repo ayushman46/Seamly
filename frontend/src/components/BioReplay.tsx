@@ -435,7 +435,8 @@ export default function BioReplay({ id, result, name, others = [], onArm, busy =
       for (const [a2, b2] of COCO_LIMBS) {
         if (kc[t][a2] < 0.25 || kc[t][b2] < 0.25) continue;
         // (dashed where it is an estimate, as on the video player)
-        const lost = result.arm_lost?.[t], guess = !!lost && ((a2 === otherArm[0] && b2 === otherArm[1] && !!lost[0]) || (a2 === otherArm[1] && b2 === otherArm[2] && !!(lost[0] || lost[1])));
+        const lost = result.arm_lost?.[t], guess = (!!lost && ((a2 === otherArm[0] && b2 === otherArm[1] && !!lost[0]) || (a2 === otherArm[1] && b2 === otherArm[2] && !!(lost[0] || lost[1]))))
+          || (a2 === bow[1] && b2 === bow[2] && !!result.bowl_lost?.[t]);
         const isBow = bow.includes(a2) && bow.includes(b2), isFront = frontLeg.includes(a2) && frontLeg.includes(b2);
         ctx.strokeStyle = isBow ? "#f472b6" : isFront ? "#34d399" : "rgba(20,24,32,0.9)";
         if (guess) ctx.setLineDash([5 * k, 6 * k]);

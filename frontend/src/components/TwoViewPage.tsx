@@ -378,7 +378,7 @@ function Ready({ d, go, unpair, setClipSpeed }: {
           <p className="faint verdict-note" style={{ fontSize: 12.5, margin: "8px 0 0" }}>
             {tv.armOpen.length === 2 ? "Nothing is measured until the arm is confirmed on both clips."
               : tv.armOpen.length ? `${tv.rows.length} measurement${tv.rows.length === 1 ? "" : "s"} below, from the other camera only.`
-              : <>One score over both cameras: {tv.rows.length} measurements, each from the camera that sees it{tv.score !== null ? "" : " (not enough rated ones for a score)"}.</>}
+              : <>One score over both cameras: {tv.rows.length} measurements, each from the camera that sees it{tv.score !== null ? "" : tv.tooClose ? " (too many too close to call for a score)" : " (not enough rated ones for a score)"}.</>}
           </p>
         </div>
       </section>

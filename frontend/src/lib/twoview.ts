@@ -1,5 +1,5 @@
 import type { AnalysisResult, Insights, Metric, Player, Priority } from "../types";
-import { coach } from "../engine/coaching";
+import { coach, MIN_SCORED } from "../engine/coaching";
 import { MARGIN, rate } from "../engine/metrics";
 import { backHealth, summary } from "../engine/insights";
 import { SLOWMO_CHOICES } from "../engine/common";
@@ -416,6 +416,7 @@ export interface TwoView {
   rows: FusedRow[];
   score: number | null;
   grade: string | null;
+  tooClose: boolean;                           // no score although enough was rated: too many readings are too close to call
   priorities: Priority[];
   strengths: string[];
   summary: Insights["summary"];
@@ -459,7 +460,8 @@ export function twoView(side: AnalysisResult, rear: AnalysisResult, player: Pick
   const c = coach(metrics as unknown as Parameters<typeof coach>[0], "two_cameras", fps);
   // (one score over both cameras needs both: with a clip held back it would be the other one's alone)
   const score = armOpen.length ? null : c.score, grade = armOpen.length ? null : c.grade;
-  const coachingIn = { score, grade, priorities: c.priorities as unknown as Priority[], strengths: c.strengths };
+  const coachingIn = { score, grade, priorities: c.priorities as unknown as Priority[], strengths: c.strengths, score_breakdown: c.score_breakdown };
+  const tooClose = !armOpen.length && score === null && c.score_breakdown.length >= MIN_SCORED;
   const ins = { coaching: coachingIn, view: { view: "two_cameras" }, fps_real: fps, metrics };
   const pl = player ? { age_group: player.age_group, style: player.style } : null;
   const back = backHealth(ins as unknown as Parameters<typeof backHealth>[0], pl) as Insights["back_health"];
@@ -494,7 +496,7 @@ export function twoView(side: AnalysisResult, rear: AnalysisResult, player: Pick
   // both cameras are already here: what's left to unlock is the frame rate
   sum.unlock = fps < 90 ? ["Use slow motion (120–240 fps) on both phones to time release and foot contacts precisely."] : [];
   if (armOpen.length) sum.headline = "Which arm bowls has to be confirmed first; there is no score until then.";
-  return { rows, score, grade, armOpen, priorities: coachingIn.priorities, strengths: c.strengths, summary: sum, back, backFrom,
+  return { rows, score, grade, tooClose, armOpen, priorities: coachingIn.priorities, strengths: c.strengths, summary: sum, back, backFrom,
     // the same-ball check compares what each camera found by itself, before any contact was carried across
     same: sameBall(original?.side ?? side, original?.rear ?? rear),
     sync: sync ?? syncOffset(original?.side ?? side, original?.rear ?? rear),

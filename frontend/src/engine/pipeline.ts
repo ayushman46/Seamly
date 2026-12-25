@@ -42,6 +42,7 @@ export const STAGES: [string, string, number][] = [
 export { AnalysisError, SLOWMO_CHOICES, MIN_FPS, DEFAULT_HEIGHT_M, MAX_VIDEO_SECONDS, optionsFrom, type Options } from "./common";
 import { AnalysisError, SLOWMO_CHOICES, MIN_FPS, DEFAULT_HEIGHT_M, MAX_VIDEO_SECONDS, optionsFrom, type Options } from "./common";
 import { modelsCached } from "../lib/modelCache";
+import { SLOWMO_TIP, looksSlow } from "../lib/slowmo";
 
 const FRAME_JPEG_MAX_SIDE = 1280;
 const FRAME_JPEG_QUALITY = 0.78;   // ~40% smaller than 0.85 on grassy footage (storage, backups), still sharp when zoomed
@@ -1015,6 +1016,7 @@ export async function stageB(A: StageA, overrides: Overrides = {}, onProgress?: 
     // the scan's arm speed reads low on blurred, fast arms; the refined keypoints around release must agree
     coaching.capture_tips.unshift(`The bowling arm peaks at only ~${peakReal.toFixed(0)}°/s, which is unusually slow for a real delivery. If this clip is a slowed-down replay, set its clip speed in Detection & settings so timings are correct.`);
   }
+  if (looksSlow(kpS, kc, ev.br, realFps, opts.slowmo_factor)) coaching.capture_tips.unshift(SLOWMO_TIP);
   if (peakReal > 7000) {
     // no bowling arm turns this fast on video; a bat swing close to the camera can. (The bar was 4500: three real
     // nets clips at 60 to 100 frames a second read 5000 to 5600 with the skeleton on the bowler throughout, and
